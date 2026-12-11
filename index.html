@@ -1342,6 +1342,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const now = () => Date.now();
+  /** Fréquence des vérifications d'entretien de la liaison (renvoi de la couleur, batterie). */
+  const HOUSEKEEPING_MS = 250;
   const sameColor = (a, b) => !!a && !!b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
 
   function withTimeout(promise, ms, code) {
@@ -1583,6 +1585,12 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.info = this._blankInfo();
       /** Intervalle minimal entre deux écritures, en millisecondes. */
       this.minGap = 30;
+      /**
+       * Silence maximal sur la liaison, en millisecondes : passé ce délai sans aucune écriture, la
+       * couleur en cours est renvoyée. La lumière semble couper la liaison au bout de quelques
+       * secondes sans rien recevoir. 0 : jamais de renvoi.
+       */
+      this.keepAlive = 2000;
       this.autoReconnect = true;
       this._handlers = {};
       this._queue = [];
@@ -1599,7 +1607,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this._refreshing = false;
       transport.onnotify = (bytes) => this._onNotify(bytes);
       transport.ondisconnect = () => this._onDisconnect();
-      this._timer = setInterval(() => this._housekeeping(), 5000);
+      this._timer = setInterval(() => this._housekeeping(), HOUSEKEEPING_MS);
       if (this._timer && typeof this._timer.unref === 'function') this._timer.unref(); // Node (tests) : ne retient pas le processus
     }
 
@@ -1896,8 +1904,13 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     _housekeeping() {
       if (this.state !== 'connected') return;
-      // Renvoi périodique de la couleur : garde la liaison active et rattrape une écriture perdue.
-      if (this._color && now() - this._lastWrite > 12000) { this._sent = null; this._pump(); }
+      // Renvoi de la couleur quand rien n'est parti depuis keepAlive : garde la liaison active
+      // et rattrape une écriture perdue. La vérification est faite un peu en avance pour que le
+      // silence ne dépasse jamais keepAlive. Une animation, qui écrit sans cesse, n'ajoute rien.
+      if (this._color && this.keepAlive > 0 && now() - this._lastWrite >= this.keepAlive - HOUSEKEEPING_MS) {
+        this._sent = null;
+        this._pump();
+      }
       // Batterie toutes les deux minutes, tant que la lumière répond.
       if (this.info.responsive && now() - this.info.batteryAt > 120000) this.refreshInfo();
     }
