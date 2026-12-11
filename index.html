@@ -1102,7 +1102,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       <details class="card" id="diag-box">
         <summary>Diagnostic Bluetooth</summary>
         <div class="details-body">
-          <p class="note">Montre tout ce que la lumière propose en Bluetooth et écoute tous ses canaux, sans lui envoyer aucune commande. Sert à savoir si son bouton parle au téléphone, et si elle accepte une mise à jour de son programme interne.</p>
+          <p class="note">Montre tout ce que la lumière propose en Bluetooth, lit ce que contiennent ses canaux et les écoute, sans lui envoyer aucune commande. Sert à savoir si son bouton parle au téléphone, et si elle accepte une mise à jour de son programme interne.</p>
           <ol class="howto">
             <li>Connectez la lumière.</li>
             <li>Touchez « Analyser la lumière ».</li>
@@ -1433,6 +1433,12 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const INFO_SERVICES = new Set(['0000180a-0000-1000-8000-00805f9b34fb', '0000180f-0000-1000-8000-00805f9b34fb']);
   const PROPS = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'];
   const bytesOf = (v) => new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+  /** Raison lisible d'un refus du navigateur, par exemple « NotSupportedError : GATT Error: Not supported. ». */
+  const reasonOf = (e) => {
+    const name = (e && (e.name && e.name !== 'Error' ? e.name : typeof e.code === 'string' ? e.code : e.name)) || 'erreur';
+    const msg = e && e.message && e.message !== name ? String(e.message) : '';
+    return msg ? name + ' : ' + msg : String(name);
+  };
 
   class WebBluetoothTransport {
     constructor() {
@@ -1446,8 +1452,10 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.channelStatus = new Map();
       this.onnotify = null;
       this.ondisconnect = null;
+      /** Raison de chaque refus d'écoute, pour le journal et le diagnostic. */
+      this.channelErrors = new Map();
       this._listened = [];
-      this._readChar = null;
+      this._readable = [];
       this._inspected = [];
       this._onDisc = () => {
         this._forget();
@@ -1504,8 +1512,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     _forget() {
       for (const c of this._listened) c.removeEventListener('characteristicvaluechanged', this._onValue);
       this._listened = [];
-      this._readChar = null;
+      this._readable = [];
       this.channelStatus = new Map();
+      this.channelErrors = new Map();
       this.char = null;
       this.notifying = false;
     }
@@ -1533,6 +1542,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       if (reply === char) reply = null;
       this._forget();
       const status = new Map();
+      const errors = new Map();
       for (const c of [reply, char]) {
         const p = (c && c.properties) || {};
         if (!p.notify && !p.indicate) continue;
@@ -1543,19 +1553,21 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
           status.set(c.uuid, 'listening');
         } catch (e) {
           status.set(c.uuid, 'refused'); // la couleur fonctionne sans ; seules la batterie et les versions en dépendent
+          errors.set(c.uuid, reasonOf(e));
         }
       }
       const props = char.properties || {};
       // Même règle qu'Android : si la caractéristique accepte l'écriture sans réponse, on l'utilise (plus rapide).
       this.noResp = !!props.writeWithoutResponse && typeof char.writeValueWithoutResponse === 'function';
-      // Sans notification, la liaison relit la réponse : de préférence sur le canal de réponse.
-      this._readChar = reply && reply.properties && reply.properties.read ? reply : props.read ? char : null;
+      // Canaux que la liaison peut relire quand une réponse ne vient pas : le canal de réponse d'abord.
+      this._readable = [reply, char].filter((c) => c && c.properties && c.properties.read);
       this.char = char;
       this.channelStatus = status;
+      this.channelErrors = errors;
       this.notifying = this._listened.length > 0;
       return {
         notify: this.notifying,
-        canRead: !!this._readChar,
+        canRead: this._readable.length > 0,
         writeMode: this.noResp ? 'sans réponse' : 'avec réponse',
         channels: this._listened.map((c) => c.uuid),
       };
@@ -1584,15 +1596,24 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         }
         for (const c of chars) {
           const p = c.properties || {};
-          const item = { uuid: c.uuid, props: PROPS.filter((k) => p[k]), value: null, listening: false, error: '' };
-          if (INFO_SERVICES.has(service.uuid) && p.read) {
-            try { item.value = bytesOf(await withTimeout(c.readValue(), 5000, 'timeout')); } catch (e) { item.error = 'lecture refusée'; }
+          const item = { uuid: c.uuid, props: PROPS.filter((k) => p[k]), value: null, readError: '', descriptors: null, listening: false, error: '', reason: '' };
+          // Descripteurs : sans « 0x2902 », le navigateur ne peut pas écouter la caractéristique.
+          if (typeof c.getDescriptors === 'function') {
+            try {
+              item.descriptors = (await withTimeout(c.getDescriptors(), 5000, 'timeout')).map((d) => d.uuid);
+            } catch (e) {
+              item.descriptors = e && e.name === 'NotFoundError' ? [] : null;
+            }
+          }
+          // Valeurs : informations standard, et ce que la lumière garde dans ses propres canaux (simple lecture).
+          if ((INFO_SERVICES.has(service.uuid) || service.uuid === P.SERVICE_UUID) && p.read) {
+            try { item.value = bytesOf(await withTimeout(c.readValue(), 5000, 'timeout')); } catch (e) { item.readError = reasonOf(e); }
           }
           if (p.notify || p.indicate) {
             if (service.uuid === P.SERVICE_UUID && this.channelStatus.has(c.uuid)) {
               // Canal pris en charge par la liaison : écouté par elle, ou refusé dès la connexion.
               item.listening = this.channelStatus.get(c.uuid) === 'listening';
-              if (!item.listening) item.error = 'écoute refusée';
+              if (!item.listening) { item.error = 'écoute refusée'; item.reason = this.channelErrors.get(c.uuid) || ''; }
             } else {
               try {
                 const handler = (e) => { const v = e.target.value; if (v) onValue(c.uuid, bytesOf(v)); };
@@ -1602,6 +1623,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
                 item.listening = true;
               } catch (e) {
                 item.error = 'écoute refusée';
+                item.reason = reasonOf(e);
               }
             }
           }
@@ -1631,7 +1653,21 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     async read() {
       if (!this.char) throw fail('not-connected');
-      return bytesOf(await (this._readChar || this.char).readValue());
+      return bytesOf(await (this._readable[0] || this.char).readValue());
+    }
+
+    /** Relit chaque canal de la liaison qui l'accepte (canal de réponse d'abord). Un refus est rapporté, sans erreur. */
+    async readAll() {
+      if (!this.char) throw fail('not-connected');
+      const out = [];
+      for (const c of this._readable) {
+        try {
+          out.push({ uuid: c.uuid, bytes: bytesOf(await withTimeout(c.readValue(), 3000, 'timeout')) });
+        } catch (e) {
+          out.push({ uuid: c.uuid, error: reasonOf(e) });
+        }
+      }
+      return out;
     }
 
     /** Service de batterie standard (0x180F), s'il existe : solution de repli pour le niveau de batterie. */
@@ -2006,6 +2042,16 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
      * chaque réponse revienne à la bonne question. expect : type de réponse attendu, ou null pour
      * accepter la première trame reçue. Renvoie la trame décodée, ou null sans réponse.
      */
+    /** Relit la réponse sur les canaux lisibles de la liaison. Ne lève jamais d'erreur. */
+    async _readBack() {
+      try {
+        if (typeof this.t.readAll === 'function') return await this.t.readAll();
+        return [{ uuid: '', bytes: await this.t.read() }];
+      } catch (e) {
+        return [{ uuid: '', error: (e && (e.name && e.name !== 'Error' ? e.name : e.code)) || 'erreur' }];
+      }
+    }
+
     _exchange(bytes, expect, timeout, strict) {
       const run = async () => {
         if (!this.connected) {
@@ -2026,17 +2072,20 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
           return null;
         }
         let res = await answer;
-        if (!res && expect !== null && !this.info.notify && this.info.canRead && typeof this.t.read === 'function' && this.connected) {
-          // Sans notifications, on tente de relire la réponse. Un refus de la lumière n'est pas un échec
-          // d'envoi : il est seulement noté, sans compter parmi les erreurs qui finissent par couper la liaison.
+        if (!res && expect !== null && this.info.canRead && typeof this.t.read === 'function' && this.connected) {
+          // Pas de réponse par notification : on relit les canaux de la lumière, au cas où elle y aurait
+          // laissé sa réponse. Chaque lecture est rapportée ('read') ; un refus n'est pas un échec d'envoi.
+          // Seule une trame du type attendu compte comme réponse, jamais un simple écho de la demande.
           try {
             await sleep(120);
-            const raw = await this._enqueue(() => Promise.resolve().then(() => this.t.read()).catch(() => {
-              this._emit('note', 'Relecture de la réponse refusée par la lumière');
-              return null;
-            }), null);
-            const parsed = raw ? P.parseFrame(raw) : null;
-            if (parsed && raw.length >= 5 && parsed.checksumOk) { this._emit('rx', { bytes: raw, parsed, spontaneous: false }); res = parsed; }
+            const reads = await this._enqueue(() => this._readBack(), null);
+            const after = P.describe(bytes, 'tx');
+            for (const r of reads || []) {
+              this._emit('read', { uuid: r.uuid || '', bytes: r.bytes || null, error: r.error || '', after });
+              if (res || !r.bytes || r.bytes.length < 5) continue;
+              const parsed = P.parseFrame(r.bytes);
+              if (parsed.checksumOk && parsed.type === expect) { this._emit('rx', { bytes: r.bytes, parsed, spontaneous: false }); res = parsed; }
+            }
           } catch (e) { /* pas de réponse */ }
         }
         return res;
@@ -2064,7 +2113,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         const b = await this.query(P.GET.BATTERY);
         let level = b ? P.batteryOf(b) : null;
         if (level == null && typeof this.t.readStandardBattery === 'function' && this.connected) {
-          try { level = await this._enqueue(() => this.t.readStandardBattery(), null); } catch (e) { level = null; }
+          // La lumière YOASOBI n'a pas de service de batterie standard : son absence n'est pas un échec d'envoi.
+          try { level = await this._enqueue(() => Promise.resolve().then(() => this.t.readStandardBattery()).catch(() => null), null); } catch (e) { level = null; }
         }
         this.info.battery = level;
         this.info.batteryAt = now();
@@ -4464,7 +4514,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     else ui.fBattery.textContent = on && info.responsive === null ? 'Lecture…' : '—';
     ui.fFirmware.textContent = (on && info.firmware) || '—';
     ui.fHardware.textContent = (on && info.hardware) || '—';
-    ui.fWrite.textContent = on ? 'Écriture ' + info.writeMode + (info.notify ? ', réponses reçues par notification' : ', sans notification') : '—';
+    ui.fWrite.textContent = on ? 'Écriture ' + info.writeMode + (info.notify ? ', réponses écoutées' : ', sans notification') : '—';
     setNote(ui.devInfoNote, on && info.responsive === false
       ? 'La lumière n’a pas répondu aux demandes d’information (batterie, versions). Les couleurs ne sont pas concernées.'
       : '');
@@ -4518,6 +4568,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     '00002a28-0000-1000-8000-00805f9b34fb': 'version du logiciel',
     '00002a29-0000-1000-8000-00805f9b34fb': 'fabricant',
     '00002a50-0000-1000-8000-00805f9b34fb': 'identifiant PnP',
+    '00002902-0000-1000-8000-00805f9b34fb': 'abonnement aux notifications',
   };
   const PROP_NAMES = { read: 'lecture', write: 'écriture', writeWithoutResponse: 'écriture sans réponse', notify: 'notification', indicate: 'indication' };
 
@@ -4528,6 +4579,13 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (std) return '0x' + std[1].toUpperCase();
     if (u.startsWith('00010203-0405-0607-0809-0a0b0c0d')) return '…' + u.slice(-4).toUpperCase();
     return u;
+  }
+
+  /** Texte lisible contenu dans des octets (sans l'en-tête ni la somme d'une trame), s'il est assez long pour être parlant. */
+  function asciiNote(bytes) {
+    const frame = bytes.length >= 5 ? P.parseFrame(bytes) : null;
+    const a = P.asciiOf(frame && frame.checksumOk ? frame.payload : bytes);
+    return a.length >= 3 ? ' « ' + a + ' »' : '';
   }
 
   let diagReport = null;
@@ -4543,11 +4601,16 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         let line = '  ' + shortUuid(c.uuid) + ' [' + (c.props.map((p) => PROP_NAMES[p]).join(', ') || 'aucune propriété') + ']';
         if (GATT_NAMES[c.uuid]) line += ' ' + GATT_NAMES[c.uuid];
         if (c.value) {
-          const ascii = P.asciiOf(c.value);
-          line += ' = ' + (P.toHex(c.value) || 'vide') + (ascii.length >= 3 ? ' « ' + ascii + ' »' : '');
+          line += ' = ' + (P.toHex(c.value) || 'vide') + asciiNote(c.value);
         }
+        if (c.readError) line += ' · lecture refusée (' + c.readError + ')';
         if (c.listening) line += ' · écoutée';
-        if (c.error) line += ' · ' + c.error;
+        if (c.error) line += ' · ' + c.error + (c.reason ? ' (' + c.reason + ')' : '');
+        if (Array.isArray(c.descriptors)) {
+          line += ' · ' + (c.descriptors.length
+            ? 'descripteurs ' + c.descriptors.map((d) => shortUuid(d) + (GATT_NAMES[d] ? ' (' + GATT_NAMES[d] + ')' : '')).join(', ')
+            : 'aucun descripteur');
+        }
         lines.push(line);
       }
     }
@@ -4564,8 +4627,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   /** Message reçu sur un canal écouté par le diagnostic : dans le journal, et signalé tout de suite. */
   function onDiagValue(uuid, bytes) {
-    const ascii = P.asciiOf(bytes);
-    logPush({ time: Date.now(), dir: 'rx', color: false, count: 1, hex: P.toHex(bytes), text: 'Canal ' + shortUuid(uuid) + (ascii.length >= 3 ? ' « ' + ascii + ' »' : '') });
+    logPush({ time: Date.now(), dir: 'rx', color: false, count: 1, hex: P.toHex(bytes), text: 'Canal ' + shortUuid(uuid) + asciiNote(bytes) });
     toast('Message reçu de la lumière (canal ' + shortUuid(uuid) + ').');
   }
 
@@ -4737,6 +4799,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         const heard = (link.info.channels || []).map(shortUuid);
         const listen = !link.info.notify ? 'sans notification' : heard.length ? 'réponses écoutées sur ' + heard.join(' et ') : 'notifications actives';
         logNote('Connectée à ' + (link.info.name || 'la lumière') + ' (écriture ' + link.info.writeMode + ', ' + listen + ')');
+        for (const [uuid, why] of transport.channelErrors || []) logNote('Écoute refusée sur ' + shortUuid(uuid) + ' : ' + why);
       } else if (st === 'reconnecting') {
         logNote('Liaison perdue, nouvelle tentative');
       } else if (st === 'idle' && lastLinkState !== 'idle') {
@@ -4757,7 +4820,10 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       logFrame('rx', e.bytes, e.parsed, e.spontaneous);
       if (e.spontaneous && diagActive) toast('Message reçu de la lumière.');
     });
-    link.on('note', (text) => logNote(text));
+    link.on('read', (e) => {
+      const what = e.error ? 'refusée (' + e.error + ')' : e.bytes && e.bytes.length ? P.toHex(e.bytes) + asciiNote(e.bytes) : 'vide';
+      logNote('Relecture' + (e.uuid ? ' de ' + shortUuid(e.uuid) : '') + ' après « ' + e.after + ' » : ' + what);
+    });
     link.on('error', (e) => logNote('Échec d’envoi' + (e && (e.code || e.name) ? ' (' + (e.code || e.name) + ')' : '')));
 
     try {
