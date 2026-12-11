@@ -799,6 +799,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
 .slider .note { grid-column: 1 / -1; margin-top: 4px; }
 .show-status { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.player { display: grid; gap: 8px; }
+.player-track { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 
 </style>
 </head>
@@ -933,11 +935,22 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     <section class="panel" id="panel-musique" role="tabpanel" aria-labelledby="tab-musique" hidden>
       <div class="card">
         <h2 class="h2">Au rythme du son</h2>
-        <p class="lede">Lueur écoute la musique et la lumière réagit : avec le micro, ou directement le son de l’ordinateur. Le son est analysé sur place : rien n’est enregistré ni envoyé.</p>
+        <p class="lede">Lueur écoute la musique et la lumière réagit : avec le micro, en jouant vos musiques (même au casque), ou directement le son de l’ordinateur. Le son est analysé sur place : rien n’est enregistré ni envoyé.</p>
         <div class="actions">
           <button type="button" class="btn primary" id="mic">Activer le micro</button>
+          <button type="button" class="btn" id="play-files">Jouer mes musiques</button>
           <button type="button" class="btn" id="pc-audio" hidden>Capter le son du PC</button>
+          <input type="file" id="music-files" accept="audio/*" multiple hidden>
         </div>
+        <div class="player" id="player" hidden>
+          <p class="player-track" id="player-track"></p>
+          <div class="actions">
+            <button type="button" class="btn small" id="player-prev">Précédente</button>
+            <button type="button" class="btn small" id="player-toggle">Pause</button>
+            <button type="button" class="btn small" id="player-next">Suivante</button>
+          </div>
+        </div>
+        <p class="note" id="files-help" hidden>Au casque, le micro n’entend rien : « Jouer mes musiques » lit les fichiers enregistrés sur le téléphone (MP3, FLAC…) et la lumière suit. Le son des autres applis (Spotify, radios…) n’est pas accessible à un site : pour elles, utilisez le micro avec une enceinte.</p>
         <p class="note" id="pc-help" hidden>Sans micro : dans la fenêtre qui s’ouvre, choisissez l’écran puis cochez « Partager aussi l’audio du système », ou choisissez l’onglet de la musique (YouTube…) et « Partager aussi l’audio de l’onglet ». La musique continue de jouer normalement.</p>
         <p class="note is-warn" id="mic-note" hidden></p>
         <div class="meter" id="meter" aria-hidden="true">
@@ -977,8 +990,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         <div class="slider" id="music-lead-row">
           <label for="music-lead">Avance de la lumière</label>
           <output id="music-lead-out" for="music-lead">120&nbsp;ms</output>
-          <input type="range" id="music-lead" min="0" max="300" step="10" value="120">
-          <p class="note">La lumière part un peu avant le temps, pour compenser le délai du Bluetooth. Si elle arrive après le son, augmentez ; si elle arrive avant, diminuez.</p>
+          <input type="range" id="music-lead" min="-300" max="300" step="10" value="120">
+          <p class="note">La lumière part un peu avant le temps, pour compenser le délai du Bluetooth. Si elle arrive après le son, augmentez ; si elle arrive avant (avec des écouteurs Bluetooth par exemple), diminuez, au besoin sous zéro.</p>
         </div>
         <div class="slider">
           <label for="music-sens">Sensibilité</label>
@@ -2480,7 +2493,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     const now = ctx.now;
     if (!r) { st.label = 'Écoute…'; return scale(hexToRgb('#3A1AFF'), 0.12); }
     const locked = !!r.locked && r.bpm > 0;
-    const lead = clamp(Number(p.lead) || 0, 0, 400);
+    const lead = clamp(Number(p.lead) || 0, -400, 400); // négative : la lumière attend (écouteurs Bluetooth)
     const spb = locked ? 60000 / r.bpm : 500;
     let pos = locked ? r.pos + ((now + lead - r.at) * r.bpm) / 60000 : 0;
     // Le compteur de temps ne recule jamais (l'horloge se recale par petites touches).
@@ -3669,16 +3682,41 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   const blank = () => ({ level: 0, bass: 0, mid: 0, treble: 0, beats: 0, beatAt: 0, rhythm: null });
 
+  const named = (message, name) => Object.assign(new Error(message), { name });
+
+  /** Titre lisible d'un fichier musique : sans extension, soulignés remplacés par des espaces. */
+  function trackTitle(name) {
+    const base = String(name || '').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/_+/g, ' ').trim();
+    return base || 'Musique';
+  }
+
+  /**
+   * Délai entre le son joué par la page et le son entendu (traitement, sortie de l'appareil et,
+   * si le système l'annonce, écouteurs Bluetooth), en secondes.
+   */
+  function outLatency(ctx) {
+    const v = (Number(ctx && ctx.baseLatency) || 0) + (Number(ctx && ctx.outputLatency) || 0);
+    return clamp(v, 0, 0.8);
+  }
+
   class Mic {
     constructor() {
       this.active = false;
-      /** 'mic' (micro) ou 'screen' (son de l'ordinateur, par le partage d'écran ou d'onglet). */
+      /** 'mic' (micro), 'screen' (son de l'ordinateur, par le partage d'écran ou d'onglet) ou 'file' (musiques jouées par Lueur). */
       this.source = 'mic';
       /** Sensibilité : 0,2 (peu sensible) à 3 (très sensible). */
       this.sensitivity = 1;
       /** Appelé quand l'écoute s'arrête d'elle-même (partage arrêté depuis le navigateur, micro débranché). */
       this.onEnded = null;
+      /** Appelé quand la musique jouée change : titre, pause, lecture. */
+      this.onTrack = null;
       this.stream = null;
+      this.el = null;              // lecteur des musiques choisies
+      this.delay = null;           // retard de l'analyse : la lumière suit ce que l'on entend
+      this.playlist = [];
+      this.track = 0;
+      this._url = '';
+      this._latAt = 0;
       this.ctx = null;
       this.analyser = null;
       this.fast = null;
@@ -3706,9 +3744,18 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       return !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
     }
 
-    /** Commence l'écoute. À appeler depuis un geste de l'utilisateur. source : 'mic' ou 'screen'. */
-    async start(source) {
+    /** Lueur peut-elle jouer elle-même des fichiers musique, et les analyser ? */
+    get filesSupported() {
+      return typeof document !== 'undefined' && typeof root.Audio === 'function' && !!(root.AudioContext || root.webkitAudioContext);
+    }
+
+    /**
+     * Commence l'écoute. À appeler depuis un geste de l'utilisateur.
+     * source : 'mic', 'screen', ou 'file' avec la liste des fichiers à jouer.
+     */
+    async start(source, files) {
       if (this.active) return;
+      if (source === 'file') return this._startFiles(files);
       const screen = source === 'screen';
       let stream;
       if (screen) {
@@ -3734,39 +3781,14 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         const AC = root.AudioContext || root.webkitAudioContext;
         ctx = new AC();
         if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* reprendra au prochain geste */ } }
-        const input = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 1024;
-        analyser.smoothingTimeConstant = 0.55;
-        // Le son capté directement est bien plus fort qu'au micro : échelle élargie pour ne pas saturer.
-        if (screen) { analyser.minDecibels = -100; analyser.maxDecibels = -10; }
-        input.connect(analyser);
-        // Second analyseur, peu lissé, pour trouver les temps avec précision.
-        const fast = ctx.createAnalyser();
-        fast.fftSize = 1024;
-        fast.smoothingTimeConstant = 0.2;
-        fast.minDecibels = -100;
-        fast.maxDecibels = -10;
-        input.connect(fast);
-        this.analyser = analyser;
-        this.fast = fast;
+        this._analysers(ctx, ctx.createMediaStreamSource(stream), screen);
       } catch (e) {
         for (const track of stream.getTracks()) track.stop();
         if (ctx) { try { ctx.close(); } catch (err) { /* déjà fermé */ } }
         throw e;
       }
       this.stream = stream;
-      this.ctx = ctx;
-      this.source = screen ? 'screen' : 'mic';
-      this.bins = new Uint8Array(this.analyser.frequencyBinCount);
-      this.fbins = new Uint8Array(this.fast.frequencyBinCount);
-      this.fprev = new Uint8Array(this.fast.frequencyBinCount);
-      this.rhythm.reset();
-      this._peak = 0.25;
-      this._avgBass = 0;
-      this._data = blank();
-      this._lastSample = 0;
-      this.active = true;
+      this._ready(ctx, screen ? 'screen' : 'mic');
       // Partage arrêté depuis le bandeau du navigateur, ou micro débranché.
       for (const track of stream.getAudioTracks()) {
         track.addEventListener('ended', () => {
@@ -3777,8 +3799,186 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       }
     }
 
+    /** Deux analyseurs : l'un lissé pour les niveaux, l'autre vif pour trouver les temps avec précision. */
+    _analysers(ctx, input, wide) {
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.55;
+      // Le son capté directement est bien plus fort qu'au micro : échelle élargie pour ne pas saturer.
+      if (wide) { analyser.minDecibels = -100; analyser.maxDecibels = -10; }
+      input.connect(analyser);
+      const fast = ctx.createAnalyser();
+      fast.fftSize = 1024;
+      fast.smoothingTimeConstant = 0.2;
+      fast.minDecibels = -100;
+      fast.maxDecibels = -10;
+      input.connect(fast);
+      this.analyser = analyser;
+      this.fast = fast;
+    }
+
+    _ready(ctx, source) {
+      this.ctx = ctx;
+      this.source = source;
+      this.bins = new Uint8Array(this.analyser.frequencyBinCount);
+      this.fbins = new Uint8Array(this.fast.frequencyBinCount);
+      this.fprev = new Uint8Array(this.fast.frequencyBinCount);
+      this.rhythm.reset();
+      this._peak = 0.25;
+      this._avgBass = 0;
+      this._data = blank();
+      this._lastSample = 0;
+      this.active = true;
+    }
+
+    /** Joue les fichiers choisis, dans l'ordre, et analyse ce qui est joué comme au micro. */
+    async _startFiles(files) {
+      const list = Array.from(files || []).filter((f) => f && typeof f === 'object');
+      if (!list.length) throw named('Aucune musique choisie.', 'NoFileError');
+      const AC = root.AudioContext || root.webkitAudioContext;
+      const ctx = new AC();
+      const el = new root.Audio();
+      try {
+        if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* reprendra au prochain geste */ } }
+        const input = ctx.createMediaElementSource(el);
+        input.connect(ctx.destination); // la musique s'entend : écouteurs ou haut-parleur
+        // L'analyse attend que le son sorte vraiment de l'appareil : la lumière suit ce que l'on entend.
+        const delay = ctx.createDelay(1);
+        delay.delayTime.value = outLatency(ctx);
+        input.connect(delay);
+        this._analysers(ctx, delay, true);
+        this.delay = delay;
+      } catch (e) {
+        try { ctx.close(); } catch (err) { /* déjà fermé */ }
+        throw e;
+      }
+      this.el = el;
+      this.playlist = list;
+      this.track = 0;
+      this._latAt = 0;
+      this._ready(ctx, 'file');
+      el.addEventListener('ended', () => { if (this.el === el) this.next(true); });
+      el.addEventListener('play', () => { if (this.el === el) this._changed(); });
+      el.addEventListener('pause', () => { if (this.el === el) this._changed(); });
+      this._session(true);
+      // Premier fichier lisible de la liste.
+      for (let i = 0; i < list.length; i++) {
+        try {
+          await this._load(i);
+          return;
+        } catch (e) {
+          if (e && e.name === 'NotAllowedError') { this.stop(); throw e; }
+        }
+      }
+      this.stop();
+      throw named('Aucun de ces fichiers ne peut être lu.', 'UnreadableError');
+    }
+
+    /** Charge et lance le fichier n° i de la liste. */
+    async _load(i) {
+      const el = this.el;
+      if (!el) return;
+      if (this._url) URL.revokeObjectURL(this._url);
+      this.track = i;
+      this._url = URL.createObjectURL(this.playlist[i]);
+      el.src = this._url;
+      this._changed();
+      try {
+        await el.play();
+      } catch (e) {
+        if (e && e.name === 'AbortError') return; // une autre musique a été demandée entre-temps
+        throw e;
+      }
+    }
+
+    /** Musique suivante. À la fin de la liste, la lecture s'arrête (fin naturelle) ou reprend au début. */
+    async next(auto) {
+      if (!this.el) return;
+      let i = this.track;
+      for (let tries = 0; tries < this.playlist.length; tries++) {
+        i++;
+        if (i >= this.playlist.length) {
+          if (auto) {
+            this.stop();
+            if (this.onEnded) this.onEnded();
+            return;
+          }
+          i = 0;
+        }
+        try {
+          await this._load(i);
+          return;
+        } catch (e) {
+          if (!this.el) return; // fichier illisible : on passe au suivant
+        }
+      }
+    }
+
+    /** Reprend la musique au début, ou revient à la précédente si elle vient de commencer. */
+    async prev() {
+      const el = this.el;
+      if (!el) return;
+      if (el.currentTime > 3 || this.playlist.length < 2) {
+        el.currentTime = 0;
+        if (el.paused) this.toggle();
+        return;
+      }
+      try { await this._load((this.track - 1 + this.playlist.length) % this.playlist.length); } catch (e) { /* fichier illisible */ }
+    }
+
+    /** Pause, ou reprise de la musique. */
+    toggle() {
+      const el = this.el;
+      if (!el) return;
+      if (!el.paused) { el.pause(); return; }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      el.play().catch(() => {});
+    }
+
+    get paused() {
+      return !this.el || this.el.paused;
+    }
+
+    /** Titre de la musique en cours ('' sans lecteur). */
+    get trackName() {
+      const f = this.el && this.playlist[this.track];
+      return f ? trackTitle(f.name) : '';
+    }
+
+    _changed() {
+      const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : null;
+      if (ms && this.el) {
+        try {
+          if (typeof root.MediaMetadata === 'function') ms.metadata = new root.MediaMetadata({ title: this.trackName, artist: 'Lueur' });
+          ms.playbackState = this.el.paused ? 'paused' : 'playing';
+        } catch (e) { /* facultatif */ }
+      }
+      if (this.onTrack) this.onTrack();
+    }
+
+    /** Commandes de l'écran de verrouillage et des écouteurs : lecture, pause, suivante, précédente. */
+    _session(on) {
+      const ms = typeof navigator !== 'undefined' ? navigator.mediaSession : null;
+      if (!ms) return;
+      const set = (action, fn) => { try { ms.setActionHandler(action, on ? fn : null); } catch (e) { /* action inconnue */ } };
+      set('play', () => { if (this.paused) this.toggle(); });
+      set('pause', () => { if (!this.paused) this.toggle(); });
+      set('nexttrack', () => this.next(false));
+      set('previoustrack', () => this.prev());
+      if (!on) { try { ms.metadata = null; ms.playbackState = 'none'; } catch (e) { /* facultatif */ } }
+    }
+
     stop() {
       if (this.stream) for (const track of this.stream.getTracks()) track.stop();
+      if (this.el) {
+        const el = this.el;
+        this.el = null;
+        try { el.pause(); el.removeAttribute('src'); el.load(); } catch (e) { /* déjà arrêté */ }
+        this._session(false);
+      }
+      if (this._url) { URL.revokeObjectURL(this._url); this._url = ''; }
+      this.playlist = [];
+      this.delay = null;
       if (this.ctx) { try { this.ctx.close(); } catch (e) { /* déjà fermé */ } }
       this.stream = null;
       this.ctx = null;
@@ -3794,6 +3994,11 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       if (!this.active) return null;
       if (now - this._lastSample < 12) return this._data; // une seule analyse par battement d'horloge
       this._lastSample = now;
+      // La latence de sortie peut changer (écouteurs branchés ou débranchés) : relue de temps en temps.
+      if (this.delay && now - this._latAt > 2000) {
+        this._latAt = now;
+        this.delay.delayTime.value = outLatency(this.ctx);
+      }
       this.analyser.getByteFrequencyData(this.bins);
       const hz = this.ctx.sampleRate / this.analyser.fftSize;
       const band = (lo, hi) => {
@@ -3835,7 +4040,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     }
   }
 
-  L.audio = { Mic, Rhythm, features, HOP, DB };
+  L.audio = { Mic, Rhythm, features, trackTitle, outLatency, HOP, DB };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -3921,7 +4126,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       state.music.color = hex(m.color, state.music.color);
       if (Number.isFinite(m.sensitivity)) state.music.sensitivity = clamp(m.sensitivity, 0.2, 3);
       if (MUSIC_THEMES.includes(m.theme)) state.music.theme = m.theme;
-      if (Number.isFinite(m.lead)) state.music.lead = clamp(Math.round(m.lead / 10) * 10, 0, 300);
+      if (Number.isFinite(m.lead)) state.music.lead = clamp(Math.round(m.lead / 10) * 10, -300, 300);
     }
     if (typeof saved.keepAwake === 'boolean') state.keepAwake = saved.keepAwake;
     if (typeof saved.autoReconnect === 'boolean') state.autoReconnect = saved.autoReconnect;
@@ -4192,6 +4397,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (def.gen === 'music') {
       if (!mic.active) return 'Écoute coupée';
       if (engine.params.mode === 'show' && engine.label) return engine.label;
+      if (mic.source === 'file') return mic.paused ? 'Musique en pause' : mic.trackName || 'Musique';
       return mic.source === 'screen' ? 'À l’écoute du son du PC' : 'À l’écoute de la musique';
     }
     const label = engine.label;
@@ -4798,6 +5004,14 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return 'Impossible de capter le son de l’ordinateur' + (e && e.message ? ' : ' + e.message : '.');
   }
 
+  function fileError(e) {
+    const name = e && e.name;
+    if (name === 'NoFileError') return '';
+    if (name === 'NotAllowedError') return 'Le navigateur a bloqué la lecture. Touchez à nouveau « Jouer mes musiques ».';
+    if (name === 'UnreadableError' || name === 'NotSupportedError') return 'Ces fichiers ne peuvent pas être lus. Choisissez des musiques (MP3, M4A, FLAC, OGG…).';
+    return 'Impossible de jouer la musique' + (e && e.message ? ' : ' + e.message : '.');
+  }
+
   /** Réglages de la scène musicale, tels que choisis dans l'onglet. */
   const musicParams = () => ({ mode: state.music.mode, color: state.music.color, theme: state.music.theme, lead: state.music.lead });
 
@@ -4824,34 +5038,33 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     root.requestAnimationFrame(meterLoop);
   }
 
-  /** Commence (ou arrête) l'écoute : 'mic' pour le micro, 'screen' pour le son de l'ordinateur. */
-  async function listen(source) {
-    if (mic.active && mic.source === source) {
+  /** Commence (ou arrête) l'écoute : 'mic' (micro), 'screen' (son de l'ordinateur) ou 'file' (musiques choisies). */
+  async function listen(source, files) {
+    if (mic.active && mic.source === source && source !== 'file') {
       start(S.staticScene(state.color));
       return;
     }
     const screen = source === 'screen';
-    if (!(screen ? mic.screenSupported : mic.supported)) {
-      setNote(ui.micNote, root.isSecureContext === false
-        ? 'Le son n’est accessible que depuis une adresse sécurisée (https).'
+    const file = source === 'file';
+    if (!(file ? mic.filesSupported : screen ? mic.screenSupported : mic.supported)) {
+      setNote(ui.micNote, file ? 'Ce navigateur ne permet pas de jouer de la musique dans Lueur.'
+        : root.isSecureContext === false ? 'Le son n’est accessible que depuis une adresse sécurisée (https).'
         : screen ? 'Ce navigateur ne permet pas de capter le son de l’ordinateur. Utilisez Chrome ou Edge sur ordinateur.' : 'Ce navigateur ne permet pas d’écouter le micro.');
       return;
     }
     if (mic.active) mic.stop();
-    ui.mic.disabled = true;
-    ui.pcAudio.disabled = true;
+    const buttons = [ui.mic, ui.pcAudio, ui.playFiles];
+    for (const b of buttons) b.disabled = true;
     try {
-      await mic.start(source);
+      await mic.start(source, files);
     } catch (e) {
-      setNote(ui.micNote, screen ? screenError(e) : micError(e));
-      ui.mic.disabled = false;
-      ui.pcAudio.disabled = false;
+      setNote(ui.micNote, file ? fileError(e) : screen ? screenError(e) : micError(e));
+      for (const b of buttons) b.disabled = false;
       if (engine.def && engine.def.gen === 'music') start(S.staticScene(state.color));
       syncMusic();
       return;
     }
-    ui.mic.disabled = false;
-    ui.pcAudio.disabled = false;
+    for (const b of buttons) b.disabled = false;
     setNote(ui.micNote, '');
     mic.sensitivity = state.music.sensitivity;
     start(S.musicScene(musicParams()));
@@ -4859,24 +5072,39 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (!meterOn) { meterOn = true; meterLoop(); }
   }
 
-  /** L'écoute s'est arrêtée d'elle-même : partage arrêté depuis le navigateur, ou micro débranché. */
+  /** L'écoute s'est arrêtée d'elle-même : partage arrêté depuis le navigateur, micro débranché ou fin des musiques. */
   function onListenEnded() {
-    const screen = mic.source === 'screen';
+    const src = mic.source;
     if (engine.def && engine.def.gen === 'music') start(S.staticScene(state.color));
-    setNote(ui.micNote, screen ? 'Le partage du son est terminé.' : 'Le micro s’est arrêté.');
+    setNote(ui.micNote, src === 'file' ? 'Fin de la liste de musiques.' : src === 'screen' ? 'Le partage du son est terminé.' : 'Le micro s’est arrêté.');
     syncMusic();
+  }
+
+  /** Musique jouée par Lueur : titre, place dans la liste, pause ou lecture. */
+  function renderPlayer() {
+    const on = mic.active && mic.source === 'file';
+    ui.player.hidden = !on;
+    if (!on) return;
+    const n = mic.playlist.length;
+    const text = mic.trackName + (n > 1 ? ' · ' + (mic.track + 1) + '/' + n : '');
+    if (ui.playerTrack.textContent !== text) ui.playerTrack.textContent = text;
+    const label = mic.paused ? 'Lecture' : 'Pause';
+    if (ui.playerToggle.textContent !== label) ui.playerToggle.textContent = label;
   }
 
   function syncMusic() {
     const src = mic.active ? mic.source : '';
     const pc = mic.screenSupported;
-    ui.mic.textContent = src === 'mic' ? 'Couper le micro' : src === 'screen' ? 'Utiliser le micro' : 'Activer le micro';
+    ui.mic.textContent = src === 'mic' ? 'Couper le micro' : src ? 'Utiliser le micro' : 'Activer le micro';
     ui.pcAudio.textContent = src === 'screen' ? 'Arrêter le son du PC' : 'Capter le son du PC';
+    ui.playFiles.textContent = src === 'file' ? 'Arrêter la musique' : 'Jouer mes musiques';
     ui.pcAudio.hidden = !pc;
     ui.pcHelp.hidden = !pc || src === 'screen';
+    ui.filesHelp.hidden = pc || src === 'file';
     // Sur ordinateur, le son du PC est mis en avant ; sur téléphone, le micro.
     ui.mic.classList.toggle('primary', !src && !pc);
     ui.pcAudio.classList.toggle('primary', !src && pc);
+    renderPlayer();
     const mode = state.music.mode;
     ui.musicHelp.textContent = MUSIC_HELP[mode];
     ui.musicColorRow.hidden = mode !== 'pulse';
@@ -4917,7 +5145,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       save();
       if (engine.def && engine.def.gen === 'music') engine.setParam('theme', m.theme);
     });
-    const leadText = () => m.lead + '\u00a0ms';
+    const leadText = () => (m.lead < 0 ? '\u2212' + -m.lead : m.lead) + '\u00a0ms';
     ui.musicLead.value = String(m.lead);
     ui.musicLeadOut.textContent = leadText();
     ui.musicLead.addEventListener('input', () => {
@@ -4928,6 +5156,19 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     });
     ui.mic.addEventListener('click', () => listen('mic'));
     ui.pcAudio.addEventListener('click', () => listen('screen'));
+    ui.playFiles.addEventListener('click', () => {
+      if (mic.active && mic.source === 'file') { start(S.staticScene(state.color)); syncMusic(); return; }
+      ui.musicFiles.click();
+    });
+    ui.musicFiles.addEventListener('change', () => {
+      const files = Array.from(ui.musicFiles.files || []);
+      ui.musicFiles.value = '';
+      if (files.length) listen('file', files);
+    });
+    ui.playerToggle.addEventListener('click', () => mic.toggle());
+    ui.playerPrev.addEventListener('click', () => mic.prev());
+    ui.playerNext.addEventListener('click', () => mic.next(false));
+    mic.onTrack = () => { renderPlayer(); renderSub(); };
     mic.onEnded = onListenEnded;
     syncMusic();
   }
@@ -5755,6 +5996,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       sleep: 'sleep', sleepNote: 'sleep-note', sceneGroups: 'scene-groups',
       mic: 'mic', micNote: 'mic-note', mBass: 'm-bass', mMid: 'm-mid', mTreble: 'm-treble', musicHelp: 'music-help', musicColorRow: 'music-color-row', musicColor: 'music-color', musicSens: 'music-sens', musicSensOut: 'music-sens-out',
       pcAudio: 'pc-audio', pcHelp: 'pc-help', showStatus: 'show-status', musicThemeRow: 'music-theme-row', musicTheme: 'music-theme', musicLeadRow: 'music-lead-row', musicLead: 'music-lead', musicLeadOut: 'music-lead-out',
+      playFiles: 'play-files', musicFiles: 'music-files', filesHelp: 'files-help', player: 'player', playerTrack: 'player-track', playerPrev: 'player-prev', playerToggle: 'player-toggle', playerNext: 'player-next',
       edTitle: 'ed-title', edReset: 'ed-reset', edName: 'ed-name', edSteps: 'ed-steps', edAdd: 'ed-add', edLoop: 'ed-loop', edDuration: 'ed-duration', edStrip: 'ed-strip', edError: 'ed-error', edTry: 'ed-try', edSave: 'ed-save',
       customList: 'custom-list', customEmpty: 'custom-empty', tpl: 'tpl', tplUse: 'tpl-use', io: 'io', ioMsg: 'io-msg', ioExport: 'io-export', ioCopy: 'io-copy', ioImport: 'io-import',
       devStatus: 'dev-status', devStatusText: 'dev-status-text', devNote: 'dev-note', devConnect: 'dev-connect', devDisconnect: 'dev-disconnect', devAll: 'dev-all', devAllBox: 'dev-all-box', devRefresh: 'dev-refresh', devHowto: 'dev-howto',
