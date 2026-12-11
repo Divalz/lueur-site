@@ -244,6 +244,26 @@ button { cursor: pointer; }
 .bright svg { width: 20px; height: 20px; color: var(--muted); }
 .bright output { text-align: right; font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 
+/* Pads joués en direct : ils agissent tant que le doigt reste posé. */
+.pads { grid-column: 1 / -1; position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pad {
+  min-height: 48px;
+  padding: 0 4px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--raised);
+  font-weight: 700;
+  font-size: 14px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.pad[data-pad="rise"] { border-color: var(--accent); }
+.pad.is-down { background: var(--text); color: var(--ink); border-color: transparent; }
+.pad[data-pad="rise"].is-down { background: var(--accent); }
+
 .progress { grid-column: 1 / -1; position: relative; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progress span { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 2px; }
 
@@ -342,6 +362,9 @@ button { cursor: pointer; }
 .link { border: 0; background: none; padding: 8px 0; color: var(--muted); font-weight: 600; font-size: 14px; text-decoration: underline; text-underline-offset: 3px; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* Solution de repli sous une carte : une phrase d'explication, puis un vrai bouton. */
+.fallback { display: grid; gap: 10px; justify-items: start; padding-top: 14px; border-top: 1px solid var(--line); }
 
 .field { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); }
 .field > label,
@@ -814,6 +837,12 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       <input type="range" id="brightness" min="1" max="100" step="1" value="100" aria-label="Luminosité">
       <output id="brightness-out" for="brightness">100&nbsp;%</output>
     </div>
+    <div class="pads" id="pads" role="group" aria-label="Pads en direct" hidden>
+      <button type="button" class="pad" data-pad="flash" title="Éclair blanc à l’appui (touche F)">Flash</button>
+      <button type="button" class="pad" data-pad="strobe" title="Stroboscope tant que vous appuyez (touche S)">Strobo</button>
+      <button type="button" class="pad" data-pad="black" title="Noir tant que vous appuyez (touche N)">Noir</button>
+      <button type="button" class="pad" data-pad="rise" title="Montée tant que vous appuyez, explosion quand vous relâchez (touche M)">Montée</button>
+    </div>
     <div class="progress" id="progress" hidden><span></span></div>
   </section>
   </div>
@@ -1014,7 +1043,13 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
           <li>Touchez « Connecter la lumière » et choisissez l’appareil nommé YOASOBI.</li>
           <li>Gardez la lumière près du téléphone et laissez Lueur à l’écran pendant les animations.</li>
         </ol>
-        <button type="button" class="link" id="dev-all">La lumière n’apparaît pas ? Afficher tous les appareils Bluetooth</button>
+        <div class="fallback" id="dev-all-box">
+          <p class="note">La lumière n’apparaît pas dans la liste ? Elle s’annonce peut-être sous un autre nom.</p>
+          <button type="button" class="btn" id="dev-all">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7.5l10 9-5 4.5V3l5 4.5-10 9"></path></svg>
+            Afficher tous les appareils
+          </button>
+        </div>
       </div>
 
       <div class="card">
@@ -2001,6 +2036,115 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return { rgb: last, ended: false };
   }
 
+  /* ------------------------------------------------------------------ Shows */
+
+  /*
+   * Un show est une suite de parties mesurées en temps (battements), jouées au tempo choisi.
+   * La position avance au tempo du moment : changer le tempo en cours de route ne fait pas
+   * sauter le show, et le tempo au doigt cale les temps sur vos appuis (voir GEN.show).
+   * Une mesure compte quatre temps. Effets des parties :
+   *   pulse  une pulsation tous les « every » temps, de plus en plus forte (de « from » à « to ») ;
+   *   build  des pulsations de plus en plus serrées (stages : [nombre de temps, pulsations par temps]),
+   *          la couleur parcourt « colors » et le fond s'éclaircit ;
+   *   swell  une montée continue le long de « colors » ;
+   *   black  le noir complet ;
+   *   blast  un flash blanc sur le premier temps, puis un stroboscope de couleurs (quatre par temps) ;
+   *   chase  une couleur par temps, un éclat blanc au début de chaque mesure, la palette suivante
+   *          toutes les « bars » mesures, et deux couleurs par temps sur les « double » derniers temps ;
+   *   spin   un arc-en-ciel qui accélère (de « from » à « to » tours par temps) ;
+   *   fade   un fondu le long de « colors », jusqu'au noir.
+   */
+  const SHOWS = {
+    supernova: {
+      swatches: ['#0A1A8C', '#7A00FF', '#FFFFFF', '#FF00B8', '#00E5FF', '#FFC400'],
+      parts: [
+        { label: 'Éveil', beats: 32, fx: 'pulse', every: 2, from: 0.3, to: 0.7, colors: ['#0A1A8C', '#2B1AFF'] },
+        { label: 'Montée', beats: 28, fx: 'build', stages: [[8, 1], [8, 2], [12, 4]], colors: ['#5A00FF', '#B400FF', '#FF2FD0', '#FFC8F0'] },
+        { label: 'Montée', beats: 3, fx: 'swell', colors: ['#FFC8F0', '#FFFFFF'] },
+        { label: 'Silence', beats: 1, fx: 'black' },
+        { label: 'Explosion', beats: 8, fx: 'blast', colors: ['#FFFFFF', '#FF00B8', '#00E5FF', '#FFC400'] },
+        { label: 'Refrain', beats: 64, fx: 'chase', bars: 4, double: 8, palettes: [
+          ['#FF00B8', '#00E5FF', '#FFC400', '#7A00FF'],
+          ['#FF1E00', '#FF7A00', '#FFC400', '#FF0055'],
+          ['#00E5FF', '#2B50FF', '#A0F0FF', '#7A5CFF'],
+          ['#FF00B8', '#00E5FF', '#FFC400', '#7A00FF'],
+        ] },
+        { label: 'Final', beats: 16, fx: 'spin', from: 0.25, to: 1.5 },
+        { label: 'Final', beats: 8, fx: 'fade', colors: ['#FFFFFF', '#FF5AD2', '#2B1AFF', '#000000'] },
+      ],
+    },
+  };
+
+  // Début de chaque partie et longueur totale, en temps.
+  for (const show of Object.values(SHOWS)) {
+    let start = 0;
+    for (const part of show.parts) {
+      part.start = start;
+      start += part.beats;
+    }
+    show.total = start;
+  }
+
+  const BEATS_PER_BAR = 4;
+  /** Éclat d'une pulsation : plein au début (x = 0), puis retombe. */
+  const hit = (x, k) => Math.exp(-x * k);
+  /** i-ième couleur d'une liste, en boucle. */
+  const pick = (list, i) => hexToRgb(list[((i % list.length) + list.length) % list.length]);
+  /** Couleur le long d'une liste, de la première (u = 0) à la dernière (u = 1), en fondu. */
+  function along(list, u) {
+    const x = clamp(u, 0, 1) * (list.length - 1);
+    const i = Math.min(list.length - 2, Math.floor(x));
+    if (i < 0) return hexToRgb(list[0]);
+    return mix(hexToRgb(list[i]), hexToRgb(list[i + 1]), x - i);
+  }
+
+  /** Effets des parties : (partie, temps écoulés dans la partie, avancement de 0 à 1) → couleur. */
+  const FX = {
+    pulse(q, b, u) {
+      const x = (b / q.every) % 1;
+      const peak = q.from + (q.to - q.from) * u;
+      const e = x < 0.06 ? x / 0.06 : hit(x - 0.06, 3.2);
+      return scale(pick(q.colors, Math.floor(b / q.every)), 0.08 + (peak - 0.08) * e);
+    },
+    build(q, b, u) {
+      let rate = 1;
+      let end = 0;
+      for (const [beats, perBeat] of q.stages) {
+        rate = perBeat;
+        end += beats;
+        if (b < end) break;
+      }
+      const floor = 0.08 + 0.42 * u;
+      return scale(along(q.colors, u), floor + (1 - floor) * (0.55 + 0.45 * u) * hit((b * rate) % 1, 4));
+    },
+    swell(q, b, u) {
+      return scale(along(q.colors, u), 0.55 + 0.45 * smooth(u));
+    },
+    black() {
+      return BLACK;
+    },
+    blast(q, b) {
+      if (b < 1) return mix(pick(q.colors, 1), WHITE, hit(b, 2.2));
+      const x = b * 4;
+      return x % 1 < 0.55 ? pick(q.colors, Math.floor(x)) : BLACK;
+    },
+    chase(q, b) {
+      const x = b >= q.beats - (q.double || 0) ? b * 2 : b;
+      const bar = Math.floor(b / BEATS_PER_BAR);
+      const palette = q.palettes[Math.min(q.palettes.length - 1, Math.floor(bar / q.bars))];
+      const c = scale(pick(palette, Math.floor(x)), 0.3 + 0.7 * hit(x % 1, 3));
+      const inBar = b - bar * BEATS_PER_BAR;
+      return inBar < 1 ? mix(c, WHITE, 0.75 * hit(inBar, 7)) : c;
+    },
+    spin(q, b) {
+      const turns = q.from * b + ((q.to - q.from) * b * b) / (2 * q.beats);
+      return scale(hsvToRgb(turns * 360, 1, 1), 0.7 + 0.3 * hit(b % 1, 3));
+    },
+    fade(q, b, u) {
+      return along(q.colors, u);
+    },
+  };
+
   /* ------------------------------------------------------------------ Générateurs */
 
   const GEN = {
@@ -2076,6 +2220,27 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       }
       const env = p.floor + (1 - p.floor) * Math.exp(-(beats - i) * 3.5);
       return scale(hexToRgb(p.palette[st.idx || 0]), env);
+    },
+
+    /** Show rythmé (voir SHOWS) : les parties s'enchaînent au tempo choisi, puis le show s'arrête. */
+    show(t, p, st) {
+      const show = SHOWS[p.show] || SHOWS.supernova;
+      const bpm = clamp(Number(p.bpm) || 120, 20, 400);
+      if (typeof st.at !== 'number' || t < st.at) { st.at = t; st.pos = 0; }
+      st.pos += ((t - st.at) * bpm) / 60;
+      st.at = t;
+      // Tempo au doigt : l'appui tombe sur un temps, la position est recalée sur le temps le plus proche.
+      if ((st.sync || 0) !== (st.synced || 0)) { st.synced = st.sync; st.pos = Math.round(st.pos); }
+      st.progress = clamp(st.pos / show.total, 0, 1);
+      if (st.pos >= show.total) {
+        st.ended = true;
+        st.label = 'Terminé';
+        return BLACK;
+      }
+      const part = show.parts.find((q) => st.pos < q.start + q.beats);
+      st.label = part.label;
+      const b = st.pos - part.start;
+      return FX[part.fx](part, b, b / part.beats);
     },
 
     twinkle(t, p) {
@@ -2214,6 +2379,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       { key: 'order', type: 'select', label: 'Enchaînement', options: [['random', 'Au hasard'], ['cycle', 'Dans l’ordre']] },
       { key: 'floor', type: 'range', label: 'Niveau entre deux temps', min: 0, max: 0.8, step: 0.05, fmt: 'pct' },
     ],
+    show: [{ key: 'bpm', type: 'range', label: 'Tempo', min: 70, max: 180, step: 1, fmt: 'bpm', tap: true }],
     twinkle: [{ key: 'color', type: 'color', label: 'Couleur du ciel' }, { key: 'density', type: 'range', label: 'Scintillement', min: 0.1, max: 1, step: 0.05, fmt: 'pct' }],
     storm: [{ key: 'density', type: 'range', label: 'Fréquence des éclairs', min: 0.05, max: 0.6, step: 0.05, fmt: 'pct' }],
     sunrise: [{ key: 'minutes', type: 'range', label: 'Durée du lever', min: 1, max: 60, step: 1, fmt: 'min' }],
@@ -2229,6 +2395,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   /* ------------------------------------------------------------------ Bibliothèque */
 
   const GROUPS = [
+    { id: 'show', name: 'Shows', hint: 'Des spectacles rythmés qui racontent une histoire. Calez le tempo sur votre musique et jouez les pads en direct.' },
     { id: 'ambiance', name: 'Ambiance', hint: 'Des lumières lentes pour habiller une pièce.' },
     { id: 'fete', name: 'Fête', hint: 'Du rythme et des couleurs vives.' },
     { id: 'quotidien', name: 'Au quotidien', hint: 'La lumière comme veilleuse, minuteur ou guide de respiration.' },
@@ -2237,6 +2404,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const VIVID = ['#FF0030', '#FF7A00', '#FFE600', '#00FF5A', '#00E5FF', '#2B50FF', '#B400FF', '#FF2FB2'];
 
   const LIBRARY = [
+    /* Shows */
+    { id: 'supernova', group: 'show', name: 'Supernova', desc: 'Une étoile s’éveille, gronde, se tait, puis explose. 1 min 15 à 128 bpm.', gen: 'show', params: { bpm: 128, show: 'supernova' }, flash: true },
+
     /* Ambiance */
     { id: 'aurora', group: 'ambiance', name: 'Aurore boréale', desc: 'Verts et violets qui ondulent lentement.', gen: 'drift', params: { period: 18, palette: ['#00FF87', '#00E0C6', '#3A7BFF', '#8A4DFF', '#00FFA2'] } },
     { id: 'ocean', group: 'ambiance', name: 'Océan', desc: 'Du bleu profond au turquoise.', gen: 'drift', params: { period: 16, palette: ['#0050FF', '#00A2FF', '#00E5D0', '#0038B8'] } },
@@ -2301,6 +2471,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       case 'dusk': return ['#FFC878', '#FF8228', '#780000', '#000000'];
       case 'timer': return ['#00FF3C', '#FFDC00', '#FF6E00', '#FF0000'];
       case 'strobe': return [p.color, '#000000', p.color, '#000000'];
+      case 'show': return (SHOWS[p.show] || SHOWS.supernova).swatches.slice();
       case 'heartbeat': case 'breath': case 'guide': return ['#000000', p.color, '#000000'];
       default: return [p.color || '#FFFFFF'];
     }
@@ -2333,15 +2504,16 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return c.steps.length + (c.steps.length > 1 ? ' étapes' : ' étape') + ' · ' + dur + (c.loop ? ' · en boucle' : ' · une fois');
   }
 
-  L.scenes = { GEN, SCHEMA, GROUPS, LIBRARY, BREATHING, VIVID, RESTART_KEYS, MUSIC_DEFAULTS, isAnimated, seqSample, seqDuration, staticScene, musicScene, customScene, normalizeCustom, describeSteps, swatches, clock };
+  L.scenes = { GEN, SHOWS, SCHEMA, GROUPS, LIBRARY, BREATHING, VIVID, RESTART_KEYS, MUSIC_DEFAULTS, isAnimated, seqSample, seqDuration, staticScene, musicScene, customScene, normalizeCustom, describeSteps, swatches, clock };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
  * Lueur — moteur de lecture.
  *
  * À chaque battement d'horloge, le moteur calcule la couleur de la scène en cours, applique le
- * fondu entre deux scènes, l'interrupteur (allumé / éteint), la luminosité générale et la
- * minuterie d'extinction, puis remet le résultat à qui veut : l'aperçu à l'écran et la lumière.
+ * fondu entre deux scènes, les pads joués en direct, l'interrupteur (allumé / éteint), la
+ * luminosité générale et la minuterie d'extinction, puis remet le résultat à qui veut :
+ * l'aperçu à l'écran et la lumière.
  */
 (function (root) {
   'use strict';
@@ -2352,6 +2524,15 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const POWER_FADE = 0.25;    // secondes pour allumer ou éteindre
   const SLEEP_FADE = 15;      // secondes de baisse avant l'extinction programmée
   const TICK_MS = 20;
+
+  // Pads joués en direct.
+  const PAD_FLASH = 0.32;     // secondes de flash
+  const PAD_STROBE_HZ = 10;   // éclairs par seconde au plus (stroboscope, explosion)
+  const RISE_TIME = 4;        // secondes pour que la montée atteigne son maximum
+  const BLAST_TIME = 1.2;     // secondes d'explosion quand on relâche la montée
+  const BLAST_COLORS = [[255, 0, 184], [0, 229, 255], [255, 196, 0], [255, 255, 255]];
+  const WHITE = [255, 255, 255];
+  const BLACK = [0, 0, 0];
 
   /**
    * Horloge régulière. Elle tourne dans un Web Worker quand c'est possible : les navigateurs
@@ -2380,7 +2561,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   class Engine {
     /**
-     * opts.onFrame({ rgb, raw })   couleur finale (entiers 0–255) et couleur avant luminosité
+     * opts.onFrame({ rgb, raw })   couleur finale (entiers 0–255) et couleur de la scène, avant pads et luminosité
      * opts.onChange()              la scène, la pause ou l'interrupteur ont changé
      * opts.onEnded(def)            une scène non bouclée est arrivée au bout
      * opts.onSleep()               la minuterie d'extinction vient d'éteindre la lumière
@@ -2403,6 +2584,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this._out = null;
       this._ended = false;
       this._ticker = null;
+      this._pads = { flashAt: 0, strobeAt: 0, black: false, riseAt: 0, risePhase: 0, blastAt: 0 };
     }
 
     start() {
@@ -2444,6 +2626,74 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.paused = false;
       this._last = Date.now();
       this._changed();
+    }
+
+    /** Appui du tempo au doigt : la scène cale ses temps sur cet instant, sans repartir du début (shows). */
+    syncBeat(now = Date.now()) {
+      if (!this.def) return;
+      this.st.sync = (this.st.sync || 0) + 1;
+      this.tick(now);
+    }
+
+    /**
+     * Pads joués en direct par-dessus la scène. on : appuyé (true) ou relâché (false).
+     *   flash  : éclat blanc à l'appui ;
+     *   strobe : stroboscope blanc tant que l'on appuie, calé sur le tempo de la scène s'il y en a un ;
+     *   black  : noir tant que l'on appuie ;
+     *   rise   : montée tant que l'on appuie (pulsations de plus en plus rapides, vers le blanc),
+     *            puis explosion au relâché.
+     */
+    pad(name, on, now = Date.now()) {
+      const s = this._pads;
+      if (name === 'flash') { if (on) s.flashAt = now; }
+      else if (name === 'strobe') s.strobeAt = on ? s.strobeAt || now : 0;
+      else if (name === 'black') s.black = !!on;
+      else if (name === 'rise') {
+        if (on && !s.riseAt) { s.riseAt = now; s.risePhase = 0; s.blastAt = 0; }
+        else if (!on && s.riseAt) { s.riseAt = 0; s.blastAt = now; }
+      } else return;
+      this.tick(now);
+    }
+
+    /** Relâche tous les pads d'un coup, sans explosion (fenêtre quittée, pads masqués…). */
+    releasePads() {
+      const s = this._pads;
+      s.strobeAt = 0;
+      s.black = false;
+      s.riseAt = 0;
+    }
+
+    _applyPads(rgb, now, dt) {
+      const s = this._pads;
+      let c = rgb;
+      if (s.riseAt) {
+        const r = clamp((now - s.riseAt) / (RISE_TIME * 1000), 0, 1);
+        s.risePhase += dt * (2 + 8 * r * r);                 // de 2 à 10 pulsations par seconde
+        const floor = 0.3 + 0.55 * r;
+        c = scale(mix(c, WHITE, 0.15 + 0.7 * r), floor + (1 - floor) * Math.exp(-(s.risePhase % 1) * 3.5));
+      } else if (s.blastAt) {
+        const x = Math.max(0, now - s.blastAt) / 1000;
+        if (x >= BLAST_TIME) s.blastAt = 0;
+        else if (x < 0.18) c = WHITE;
+        else {
+          const y = (x - 0.18) * PAD_STROBE_HZ;
+          c = y % 1 < 0.6 ? BLAST_COLORS[Math.floor(y) % BLAST_COLORS.length] : BLACK;
+        }
+      }
+      if (s.strobeAt) {
+        // Sur le tempo de la scène : quatre éclairs par temps, entre 6 et 10 par seconde.
+        const bpm = Number(this.params.bpm);
+        const hz = bpm > 0 ? clamp(bpm / 15, 6, PAD_STROBE_HZ) : PAD_STROBE_HZ;
+        c = ((Math.max(0, now - s.strobeAt) / 1000) * hz) % 1 < 0.45 ? WHITE : BLACK;
+      }
+      if (s.black) c = BLACK;
+      if (s.flashAt) {
+        // Le flash passe par-dessus tout, même le noir : un éclair dans l'obscurité.
+        const x = Math.max(0, now - s.flashAt) / (PAD_FLASH * 1000);
+        if (x >= 1) s.flashAt = 0;
+        else c = mix(c, WHITE, (1 - x) * (1 - x));
+      }
+      return c;
     }
 
     setPaused(paused) {
@@ -2508,6 +2758,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         else raw = mix(this._xf.from, raw, u);
       }
       this._raw = raw;
+      const shown = this._applyPads(raw, now, dt);
 
       // Interrupteur avec un court fondu.
       const target = this.power ? 1 : 0;
@@ -2532,7 +2783,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       }
 
       const k = this.brightness * this._powerLevel * sleepLevel;
-      const out = scale(raw, k).map(byte);
+      const out = scale(shown, k).map(byte);
       this._out = out;
       if (this.opts.onFrame) this.opts.onFrame({ rgb: out, raw });
 
@@ -2547,7 +2798,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     get output() { return this._out; }
   }
 
-  L.engine = { Engine, makeTicker, CROSSFADE, POWER_FADE, SLEEP_FADE, TICK_MS };
+  L.engine = { Engine, makeTicker, CROSSFADE, POWER_FADE, SLEEP_FADE, TICK_MS, PAD_FLASH, RISE_TIME, BLAST_TIME };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -3032,6 +3283,93 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     ui.power.setAttribute('aria-pressed', String(engine.power));
     ui.power.setAttribute('aria-label', 'Lumière allumée');
     ui.power.title = engine.power ? 'Éteindre la lumière' : 'Allumer la lumière';
+
+    const wantPads = padsWanted();
+    if (ui.pads.hidden === wantPads) {
+      ui.pads.hidden = !wantPads;
+      if (!wantPads) releasePads();
+    }
+  }
+
+  /* ------------------------------------------------------------------ Pads en direct */
+
+  const PAD_KEYS = { f: 'flash', s: 'strobe', n: 'black', m: 'rise' };
+  /** Appuis en cours sur chaque pad (doigts, souris, touches) : il reste actif tant qu'il en reste un. */
+  const padHolds = new Map();
+
+  /** Les pads accompagnent les scènes rythmées : shows, scènes de fête et musique. */
+  function padsWanted() {
+    const def = engine.def;
+    return !!def && (def.gen === 'show' || def.gen === 'music' || def.group === 'fete');
+  }
+
+  const padButton = (name) => ui.pads.querySelector('[data-pad="' + name + '"]');
+
+  function padDown(name, source) {
+    const holds = padHolds.get(name) || new Set();
+    padHolds.set(name, holds);
+    const first = holds.size === 0;
+    holds.add(source);
+    if (first || name === 'flash') engine.pad(name, true);
+    padButton(name).classList.add('is-down');
+  }
+
+  function padUp(name, source) {
+    const holds = padHolds.get(name);
+    if (!holds || !holds.delete(source) || holds.size) return;
+    engine.pad(name, false);
+    padButton(name).classList.remove('is-down');
+  }
+
+  function releasePads() {
+    padHolds.clear();
+    engine.releasePads();
+    for (const button of ui.pads.querySelectorAll('.pad.is-down')) button.classList.remove('is-down');
+  }
+
+  /** Vrai si la frappe sert à écrire (champ de texte, liste…) plutôt qu'à jouer un pad. */
+  function typingIn(el) {
+    if (!el || !el.tagName) return false;
+    if (el.isContentEditable || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return true;
+    return el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'color'].includes(el.type);
+  }
+
+  function setupPads() {
+    for (const button of ui.pads.querySelectorAll('.pad')) {
+      const name = button.dataset.pad;
+      button.addEventListener('pointerdown', (e) => {
+        if (e.button > 0) return;
+        e.preventDefault();
+        try { button.setPointerCapture(e.pointerId); } catch (x) { /* sans effet */ }
+        padDown(name, 'p' + e.pointerId);
+      });
+      const up = (e) => padUp(name, 'p' + e.pointerId);
+      button.addEventListener('pointerup', up);
+      button.addEventListener('pointercancel', up);
+      button.addEventListener('lostpointercapture', up);
+      button.addEventListener('contextmenu', (e) => e.preventDefault());
+      // Clavier sur le pad lui-même : Espace ou Entrée.
+      button.addEventListener('keydown', (e) => {
+        if (e.key !== ' ' && e.key !== 'Enter') return;
+        e.preventDefault();
+        if (!e.repeat) padDown(name, 'k');
+      });
+      button.addEventListener('keyup', (e) => { if (e.key === ' ' || e.key === 'Enter') padUp(name, 'k'); });
+    }
+    // Raccourcis F, S, N et M, où que l'on soit dans l'application, sauf en écrivant.
+    doc.addEventListener('keydown', (e) => {
+      const name = PAD_KEYS[String(e.key).toLowerCase()];
+      if (!name || ui.pads.hidden || !ui.sheet.hidden || e.ctrlKey || e.metaKey || e.altKey || typingIn(e.target)) return;
+      e.preventDefault();
+      if (!e.repeat) padDown(name, 'key');
+    });
+    doc.addEventListener('keyup', (e) => {
+      const name = PAD_KEYS[String(e.key).toLowerCase()];
+      if (name) padUp(name, 'key');
+    });
+    // Fenêtre quittée en plein appui : rien ne doit rester bloqué (stroboscope, noir).
+    root.addEventListener('blur', releasePads);
+    doc.addEventListener('visibilitychange', () => { if (doc.visibilityState === 'hidden') releasePads(); });
   }
 
   /* ------------------------------------------------------------------ Rafraîchissement groupé */
@@ -3313,7 +3651,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   /* ------------------------------------------------------------------ Onglet Scènes */
 
-  const RESTARTABLE = new Set(['seq', 'sunrise', 'dusk', 'timer', 'guide']);
+  const RESTARTABLE = new Set(['seq', 'sunrise', 'dusk', 'timer', 'guide', 'show']);
   const NO_RESUME = new Set(['sunrise', 'dusk', 'timer', 'music']);
   let settingsStamp = 0;
 
@@ -3408,7 +3746,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
           syncRange(input);
           setSceneParam(def.id, item.key, bpm);
         }
-        engine.restart();
+        // Un show se cale sur les appuis sans repartir du début ; les autres scènes repartent du temps fort.
+        if (def.gen === 'show') engine.syncBeat();
+        else engine.restart();
       });
       nodes.push(h('div', { class: 'actions' }, tap));
     }
@@ -3418,6 +3758,11 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   function buildSettings(def) {
     const box = h('div', { class: 'scene-settings', 'data-stamp': String(settingsStamp) });
     if (def.flash) box.append(h('p', { class: 'note is-warn', text: 'Cette scène produit des éclairs rapides. À éviter en cas d’épilepsie photosensible.' }));
+    if (def.gen === 'show') {
+      box.append(h('p', { class: 'note', text: 'Tapez le tempo au doigt sur votre musique : le show s’y cale sans repartir du début. Pads en haut de l’écran : Flash à l’appui ; Strobo et Noir tant que vous appuyez ; maintenez Montée, puis relâchez pour l’explosion. Au clavier : F, S, N et M.' }));
+    } else if (def.group === 'fete') {
+      box.append(h('p', { class: 'note', text: 'Pads en haut de l’écran : Flash à l’appui ; Strobo et Noir tant que vous appuyez ; maintenez Montée, puis relâchez pour l’explosion (éclairs rapides). Au clavier : F, S, N et M.' }));
+    }
     for (const item of S.SCHEMA[def.gen] || []) box.append(...control(def, item));
     const actions = h('div', { class: 'actions' });
     if (RESTARTABLE.has(def.gen)) {
@@ -3994,7 +4339,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       reconnecting: 'Liaison perdue, nouvelle tentative…',
     }[st];
     ui.devConnect.hidden = st !== 'idle';
-    ui.devAll.hidden = st !== 'idle';
+    ui.devAllBox.hidden = st !== 'idle';
     ui.devDisconnect.hidden = st === 'idle';
     ui.devDisconnect.textContent = st === 'connected' ? 'Déconnecter' : 'Annuler';
     ui.devRefresh.disabled = st !== 'connected';
@@ -4271,14 +4616,14 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   function boot() {
     const ids = {
       app: 'app', stage: 'stage', stageMode: 'stage-mode', stageTitle: 'stage-title', stageSub: 'stage-sub', pause: 'pause', power: 'power',
-      brightness: 'brightness', brightnessOut: 'brightness-out', progress: 'progress', tabs: 'tabs', toast: 'toast',
+      brightness: 'brightness', brightnessOut: 'brightness-out', progress: 'progress', pads: 'pads', tabs: 'tabs', toast: 'toast',
       conn: 'conn', connText: 'conn-text',
       wheel: 'wheel', thumb: 'wheel-thumb', hex: 'hex', hexChip: 'hex-chip', favAdd: 'fav-add', basic: 'basic', favs: 'favs', favEdit: 'fav-edit', favEmpty: 'fav-empty',
       sleep: 'sleep', sleepNote: 'sleep-note', sceneGroups: 'scene-groups',
       mic: 'mic', micNote: 'mic-note', mBass: 'm-bass', mMid: 'm-mid', mTreble: 'm-treble', musicHelp: 'music-help', musicColorRow: 'music-color-row', musicColor: 'music-color', musicSens: 'music-sens', musicSensOut: 'music-sens-out',
       edTitle: 'ed-title', edReset: 'ed-reset', edName: 'ed-name', edSteps: 'ed-steps', edAdd: 'ed-add', edLoop: 'ed-loop', edDuration: 'ed-duration', edStrip: 'ed-strip', edError: 'ed-error', edTry: 'ed-try', edSave: 'ed-save',
       customList: 'custom-list', customEmpty: 'custom-empty', tpl: 'tpl', tplUse: 'tpl-use', io: 'io', ioMsg: 'io-msg', ioExport: 'io-export', ioCopy: 'io-copy', ioImport: 'io-import',
-      devStatus: 'dev-status', devStatusText: 'dev-status-text', devNote: 'dev-note', devConnect: 'dev-connect', devDisconnect: 'dev-disconnect', devAll: 'dev-all', devRefresh: 'dev-refresh', devHowto: 'dev-howto',
+      devStatus: 'dev-status', devStatusText: 'dev-status-text', devNote: 'dev-note', devConnect: 'dev-connect', devDisconnect: 'dev-disconnect', devAll: 'dev-all', devAllBox: 'dev-all-box', devRefresh: 'dev-refresh', devHowto: 'dev-howto',
       fBattery: 'f-battery', fFirmware: 'f-firmware', fHardware: 'f-hardware', fWrite: 'f-write', devInfoNote: 'dev-info-note',
       optAwake: 'opt-awake', optReconnect: 'opt-reconnect', optGap: 'opt-gap', optGapOut: 'opt-gap-out',
       logBox: 'log-box', log: 'log', logCopy: 'log-copy', logClear: 'log-clear',
@@ -4307,6 +4652,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     setupTabs();
     setupColor();
     setupScenes();
+    setupPads();
     setupMusic();
     setupAtelier();
     setupDevice();
