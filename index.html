@@ -795,6 +795,11 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
+/* ------------------------------------------------------------------ Show en musique */
+
+.slider .note { grid-column: 1 / -1; margin-top: 4px; }
+.show-status { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
 </style>
 </head>
 <body>
@@ -928,22 +933,26 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     <section class="panel" id="panel-musique" role="tabpanel" aria-labelledby="tab-musique" hidden>
       <div class="card">
         <h2 class="h2">Au rythme du son</h2>
-        <p class="lede">Le micro écoute la musique de la pièce et la lumière réagit. Le son est analysé sur place : rien n’est enregistré ni envoyé.</p>
+        <p class="lede">Lueur écoute la musique et la lumière réagit : avec le micro, ou directement le son de l’ordinateur. Le son est analysé sur place : rien n’est enregistré ni envoyé.</p>
         <div class="actions">
           <button type="button" class="btn primary" id="mic">Activer le micro</button>
+          <button type="button" class="btn" id="pc-audio" hidden>Capter le son du PC</button>
         </div>
+        <p class="note" id="pc-help" hidden>Sans micro : dans la fenêtre qui s’ouvre, choisissez l’écran puis cochez « Partager aussi l’audio du système », ou choisissez l’onglet de la musique (YouTube…) et « Partager aussi l’audio de l’onglet ». La musique continue de jouer normalement.</p>
         <p class="note is-warn" id="mic-note" hidden></p>
         <div class="meter" id="meter" aria-hidden="true">
           <div><i><b id="m-bass"></b></i><span>Graves</span></div>
           <div><i><b id="m-mid"></b></i><span>Médiums</span></div>
           <div><i><b id="m-treble"></b></i><span>Aigus</span></div>
         </div>
+        <p class="note show-status" id="show-status" hidden></p>
       </div>
 
       <div class="card">
         <fieldset class="block">
           <legend class="label" style="margin-bottom:8px">Réaction de la lumière</legend>
           <div class="seg" id="music-mode">
+            <label><input type="radio" name="music-mode" id="mm-show" value="show"><span>Show</span></label>
             <label><input type="radio" name="music-mode" id="mm-pulse" value="pulse"><span>Volume</span></label>
             <label><input type="radio" name="music-mode" id="mm-beat" value="beat"><span>Temps forts</span></label>
             <label><input type="radio" name="music-mode" id="mm-spectrum" value="spectrum"><span>Graves, médiums, aigus</span></label>
@@ -953,6 +962,23 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         <div class="inline" id="music-color-row">
           <label for="music-color">Couleur</label>
           <input type="color" id="music-color" value="#ff2fb2">
+        </div>
+        <div class="field" id="music-theme-row">
+          <label for="music-theme">Couleurs du show</label>
+          <select id="music-theme">
+            <option value="auto">Toutes, une ambiance par phrase</option>
+            <option value="neon">Néon</option>
+            <option value="feu">Feu</option>
+            <option value="glace">Glace</option>
+            <option value="synthwave">Synthwave</option>
+            <option value="rainbow">Arc-en-ciel</option>
+          </select>
+        </div>
+        <div class="slider" id="music-lead-row">
+          <label for="music-lead">Avance de la lumière</label>
+          <output id="music-lead-out" for="music-lead">120&nbsp;ms</output>
+          <input type="range" id="music-lead" min="0" max="300" step="10" value="120">
+          <p class="note">La lumière part un peu avant le temps, pour compenser le délai du Bluetooth. Si elle arrive après le son, augmentez ; si elle arrive avant, diminuez.</p>
         </div>
         <div class="slider">
           <label for="music-sens">Sensibilité</label>
@@ -2251,7 +2277,13 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
    *   chase  une couleur par temps, un éclat blanc au début de chaque mesure, la palette suivante
    *          toutes les « bars » mesures, et deux couleurs par temps sur les « double » derniers temps ;
    *   spin   un arc-en-ciel qui accélère (de « from » à « to » tours par temps) ;
-   *   fade   un fondu le long de « colors », jusqu'au noir.
+   *   fade   un fondu le long de « colors », jusqu'au noir ;
+   *   countdown  une impulsion à chaque instant de « marks », de plus en plus forte et chaude ;
+   *   ignite un grondement qui vacille et chauffe le long de « colors » ;
+   *   liftoff    un flash blanc qui retombe dans des couleurs brûlantes qui tremblent ;
+   *   ascent une traversée du ciel le long de « colors », le tremblement s'apaise ; un flash
+   *          au temps « sep » (séparation des étages) ;
+   *   stars  un fond sombre qui respire, piqué d'étoiles (« density » : une chance par demi-temps).
    */
   const SHOWS = {
     supernova: {
@@ -2270,6 +2302,25 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         ] },
         { label: 'Final', beats: 16, fx: 'spin', from: 0.25, to: 1.5 },
         { label: 'Final', beats: 8, fx: 'fade', colors: ['#FFFFFF', '#FF5AD2', '#2B1AFF', '#000000'] },
+      ],
+    },
+    decollage: {
+      swatches: ['#FFB000', '#FF2000', '#FFFFFF', '#7AC8FF', '#141E8C', '#00E5FF'],
+      parts: [
+        { label: 'Compte à rebours', beats: 34, fx: 'countdown', marks: [0, 4, 8, 12, 16, 20, 24, 27, 30, 32], colors: ['#FFB000', '#FF6A00', '#FF2000'] },
+        { label: 'Allumage', beats: 8, fx: 'ignite', colors: ['#5A0000', '#FF2000', '#FF7A00', '#FFE0A0'] },
+        { label: 'Décollage', beats: 4, fx: 'liftoff', colors: ['#FFC400', '#FF7A00', '#FFE0A0'] },
+        { label: 'Ascension', beats: 32, fx: 'ascent', sep: 16, colors: ['#FF7A00', '#FFB070', '#7AC8FF', '#2B6BFF', '#1A1A8C', '#141E8C'] },
+        { label: 'Espace', beats: 24, fx: 'stars', density: 0.35, colors: ['#141E8C', '#FFFFFF'] },
+        { label: 'Hyperespace', beats: 24, fx: 'build', stages: [[8, 1], [8, 2], [8, 4]], colors: ['#141E8C', '#0050FF', '#00E5FF', '#C8F8FF'] },
+        { label: 'Hyperespace', beats: 2, fx: 'swell', colors: ['#C8F8FF', '#FFFFFF'] },
+        { label: 'Saut', beats: 1, fx: 'black' },
+        { label: 'Nouveau monde', beats: 8, fx: 'blast', colors: ['#FFFFFF', '#FF00B8', '#00FF87', '#FFC400'] },
+        { label: 'Nouveau monde', beats: 32, fx: 'chase', bars: 4, double: 8, palettes: [
+          ['#FF00B8', '#00FF87', '#FFC400', '#00B3FF'],
+          ['#7A00FF', '#FF2FD0', '#00E5FF', '#FFE600'],
+        ] },
+        { label: 'Atterrissage', beats: 8, fx: 'fade', colors: ['#FFFFFF', '#00FF87', '#141E8C', '#000000'] },
       ],
     },
   };
@@ -2342,7 +2393,160 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     fade(q, b, u) {
       return along(q.colors, u);
     },
+    countdown(q, b) {
+      let i = q.marks.length - 1;
+      while (i > 0 && b < q.marks[i]) i--;
+      const x = b - q.marks[i];
+      const u = i / (q.marks.length - 1);
+      const e = x < 0.05 ? x / 0.05 : hit(x - 0.05, 2.6 + 3 * u);
+      return scale(along(q.colors, u), 0.05 + (0.45 + 0.55 * u) * e);
+    },
+    ignite(q, b, u) {
+      const heat = clamp(u * 1.1, 0, 1);
+      const c = along(q.colors, heat * (0.75 + 0.25 * noise1(b * 6.1 + 3)));
+      return scale(c, 0.15 + 0.85 * heat * (0.55 + 0.45 * noise1(b * 17.3 + 9)));
+    },
+    liftoff(q, b) {
+      const c = scale(along(q.colors, noise1(b * 9.7 + 4)), 0.75 + 0.25 * noise1(b * 21 + 1));
+      return mix(c, WHITE, hit(b, 1.6));
+    },
+    ascent(q, b, u) {
+      const shake = 1 - 0.35 * (1 - u) * noise1(b * 15 + 2);
+      const c = scale(along(q.colors, u), shake * (0.55 + 0.45 * hit(b % 1, 3)));
+      const x = b - q.sep;
+      if (x >= 0 && x < 2) return x < 0.25 ? WHITE : mix(BLACK, c, smooth((x - 0.25) / 1.75));
+      return c;
+    },
+    stars(q, b) {
+      const base = scale(hexToRgb(q.colors[0]), 0.35 + 0.2 * (0.5 - 0.5 * Math.cos((TAU * b) / 8)));
+      const slot = Math.floor(b * 2);
+      const x = b * 2 - slot;
+      const k = hash1(slot * 7.3 + 1) < q.density ? Math.sin(Math.PI * clamp(x / 0.9, 0, 1)) * (0.5 + 0.5 * hash1(slot * 3.1)) : 0;
+      return mix(base, hexToRgb(q.colors[1]), k * k);
+    },
   };
+
+  /* ------------------------------------------------------------------ Réglage « Show » de l'onglet Musique */
+
+  /** Couleurs du show en musique : plusieurs jeux par ambiance (un nouveau à chaque phrase), et des teintes pour les passages calmes. */
+  const SHOW_THEMES = {
+    neon: { label: 'Néon', sets: [
+      ['#FF00B8', '#00E5FF', '#FFE600', '#7A00FF'],
+      ['#00FF87', '#FF2FD0', '#00B3FF', '#FFE600'],
+      ['#FF0055', '#00FFD5', '#B400FF', '#FFC400'],
+    ], calm: ['#1A0A8C', '#3A1AFF', '#00507A', '#4A0A8C'] },
+    feu: { label: 'Feu', sets: [
+      ['#FF1E00', '#FF7A00', '#FFC400', '#FF0055'],
+      ['#FF3300', '#FFB000', '#FF0030', '#FF6A00'],
+      ['#FF5A00', '#FFE600', '#FF1E3C', '#FF9500'],
+    ], calm: ['#5A0A00', '#8C1A00', '#4A0018', '#7A2A00'] },
+    glace: { label: 'Glace', sets: [
+      ['#00E5FF', '#2B50FF', '#A0F0FF', '#7A5CFF'],
+      ['#00FFD5', '#0050FF', '#C8F8FF', '#3A1AFF'],
+      ['#00B3FF', '#7AE0FF', '#2B1AFF', '#00FFC8'],
+    ], calm: ['#001A5A', '#003A7A', '#0A1040', '#00405A'] },
+    synthwave: { label: 'Synthwave', sets: [
+      ['#FF2FD0', '#7A00FF', '#00E5FF', '#FF6A00'],
+      ['#FF0080', '#3A1AFF', '#FFB000', '#00C8FF'],
+      ['#B400FF', '#FF4F9A', '#00F0FF', '#FF2B00'],
+    ], calm: ['#2A0A5A', '#4A0A6A', '#0A1A6A', '#3A0040'] },
+    rainbow: { label: 'Arc-en-ciel', sets: [
+      ['#FF0030', '#FF7A00', '#FFE600', '#00FF5A', '#00E5FF', '#2B50FF', '#B400FF'],
+      ['#FF00B8', '#FF1E00', '#FFC400', '#00FF87', '#00B3FF', '#7A00FF'],
+    ], calm: ['#0A1A8C', '#00507A', '#4A0A8C', '#004A2A'] },
+  };
+  /** Ordre des ambiances quand elles changent d'elles-mêmes (réglage « Auto »). */
+  const THEME_ORDER = ['neon', 'synthwave', 'feu', 'glace', 'rainbow'];
+  const SECTION_LABELS = { silence: 'Silence', calm: 'Calme', build: 'Montée', drop: 'Drop !', groove: 'En rythme' };
+
+  /** Couleur le long d'une liste refermée sur elle-même : une couleur par unité de u, en fondu. */
+  function cycle(list, u) {
+    const n = list.length;
+    const x = (((u % n) + n) % n);
+    const i = Math.floor(x);
+    return mix(hexToRgb(list[i % n]), hexToRgb(list[(i + 1) % n]), smooth(x - i));
+  }
+
+  /**
+   * Show en musique, comme un éclairagiste : une couleur par temps (anticipé de « lead » ms pour
+   * compenser le retard du Bluetooth), une nouvelle palette à chaque phrase, des couleurs qui
+   * respirent dans les passages calmes, des changements qui accélèrent et blanchissent dans les
+   * montées, un flash puis un stroboscope au drop, le noir pendant les silences et de petits éclats
+   * blancs sur la caisse claire et les cymbales.
+   */
+  function musicShow(p, st, ctx) {
+    const a = ctx.audio;
+    const r = a.rhythm;
+    const now = ctx.now;
+    if (!r) { st.label = 'Écoute…'; return scale(hexToRgb('#3A1AFF'), 0.12); }
+    const locked = !!r.locked && r.bpm > 0;
+    const lead = clamp(Number(p.lead) || 0, 0, 400);
+    const spb = locked ? 60000 / r.bpm : 500;
+    let pos = locked ? r.pos + ((now + lead - r.at) * r.bpm) / 60000 : 0;
+    // Le compteur de temps ne recule jamais (l'horloge se recale par petites touches).
+    if (locked && typeof st.pos === 'number' && pos < st.pos && st.pos - pos < 0.5) pos = st.pos;
+    st.pos = locked ? pos : null;
+    const section = SECTION_LABELS[r.section] ? r.section : 'groove';
+    const hasDrop = locked && typeof r.dropPos === 'number';
+    // Un drop tombe sur le premier temps d'une phrase : on y recale mesures et phrases.
+    const origin = hasDrop ? Math.round(r.dropPos - 0.2) : 0;
+
+    // Une nouvelle palette à chaque phrase (8 mesures) et à chaque drop.
+    const phrase = locked ? Math.floor((pos - origin) / 32) : Math.floor(now / 15000);
+    const key = phrase + ':' + (r.drops || 0);
+    if (st.key === undefined) { st.key = key; st.set = 0; } else if (st.key !== key) { st.key = key; st.set++; }
+    const names = SHOW_THEMES[p.theme] ? [p.theme] : THEME_ORDER;
+    const theme = SHOW_THEMES[names[st.set % names.length]];
+    const set = theme.sets[Math.floor(st.set / names.length) % theme.sets.length];
+
+    st.label = locked ? Math.round(r.bpm) + ' bpm · ' + SECTION_LABELS[section] : section === 'groove' ? 'Recherche du tempo…' : SECTION_LABELS[section];
+
+    let c;
+    if (section === 'silence') {
+      c = BLACK;
+    } else if (section === 'drop' && typeof r.dropAt === 'number') {
+      // Flash blanc, puis stroboscope de couleurs jusqu'à la fin de la deuxième mesure.
+      const since = Math.max(0, now - r.dropAt);
+      if (since < spb) c = mix(pick(set, 0), WHITE, hit(since / spb, 2.2));
+      else {
+        const x = locked ? pos * 4 : since / 125;
+        c = x % 1 < 0.55 ? pick(set, Math.floor(x)) : BLACK;
+      }
+    } else if (section === 'calm') {
+      // Les couleurs calmes de l'ambiance, qui respirent sur deux mesures.
+      const u = locked ? pos / 8 : now / 4000;
+      const breath = 0.5 - 0.5 * Math.cos(TAU * u);
+      c = scale(cycle(theme.calm, u), 0.16 + 0.34 * breath + (locked ? 0.1 * hit(pos % 1, 5) : 0));
+    } else if (section === 'build') {
+      // Montée : un changement par temps, puis deux, puis quatre, de plus en plus blanc.
+      const b = locked && typeof r.sectionPos === 'number' ? Math.max(0, pos - r.sectionPos) : Math.max(0, now - r.sectionAt) / 500;
+      const rate = b < 8 ? 1 : b < 16 ? 2 : 4;
+      const u = clamp(b / 24, 0, 1);
+      const x = (locked ? pos : b) * rate;
+      const floor = 0.12 + 0.45 * u;
+      c = scale(mix(pick(set, Math.floor(x)), WHITE, 0.65 * u * u), floor + (1 - floor) * hit(x % 1, 4));
+    } else if (locked) {
+      // En rythme : une couleur par temps, un éclat blanc au premier temps de chaque mesure ;
+      // plus vif pendant la phrase qui suit un drop.
+      const beat = Math.floor(pos);
+      const fresh = hasDrop && pos - origin < 40;
+      const lo = fresh ? 0.4 : 0.26;
+      c = scale(pick(set, beat), (lo + (1 - lo) * hit(pos - beat, 3)) * (0.72 + 0.28 * clamp(a.level, 0, 1)));
+      const inBar = (((pos - origin) % 4) + 4) % 4;
+      if (inBar < 1) c = mix(c, WHITE, (fresh ? 0.75 : 0.45) * hit(inBar, 7));
+    } else {
+      // Tempo pas encore trouvé : la couleur change sur chaque temps fort entendu.
+      if (st.beats !== a.beats) { st.beats = a.beats; st.idx = (st.idx || 0) + 1; }
+      const since = Math.max(0, (now - a.beatAt) / 1000);
+      c = scale(pick(set, st.idx || 0), 0.15 + 0.85 * Math.exp(-since * 4));
+    }
+    // Petits éclats blancs sur la caisse claire et les cymbales.
+    if ((section === 'groove' || section === 'build') && r.hitAt) {
+      const since = now - r.hitAt;
+      if (since >= 0 && since < 250) c = mix(c, WHITE, 0.3 * Math.exp(-since / 45));
+    }
+    return c;
+  }
 
   /* ------------------------------------------------------------------ Générateurs */
 
@@ -2523,10 +2727,11 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       return scale(hexToRgb(p.color), 0.05 + 0.95 * k);
     },
 
-    /** Réagit au son capté par le micro (voir audio.js). */
+    /** Réagit au son capté par le micro ou l'ordinateur (voir audio.js). */
     music(t, p, st, ctx) {
       const a = ctx && ctx.audio;
       if (!a) return scale(hexToRgb(p.color), 0.12);
+      if (p.mode === 'show') return musicShow(p, st, ctx);
       if (p.mode === 'spectrum') {
         const m = Math.max(a.bass, a.mid, a.treble);
         if (m < 0.02) return scale(hexToRgb(p.color), p.floor * 0.5);
@@ -2605,6 +2810,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const LIBRARY = [
     /* Shows */
     { id: 'supernova', group: 'show', name: 'Supernova', desc: 'Une étoile s’éveille, gronde, se tait, puis explose. 1 min 15 à 128 bpm.', gen: 'show', params: { bpm: 128, show: 'supernova' }, flash: true },
+    { id: 'decollage', group: 'show', name: 'Décollage', desc: 'Compte à rebours, allumage, décollage, traversée du ciel, silence de l’espace, hyperespace… puis un nouveau monde. 1 min 23 à 128 bpm.', gen: 'show', params: { bpm: 128, show: 'decollage' }, flash: true },
 
     /* Ambiance */
     { id: 'aurora', group: 'ambiance', name: 'Aurore boréale', desc: 'Verts et violets qui ondulent lentement.', gen: 'drift', params: { period: 18, palette: ['#00FF87', '#00E0C6', '#3A7BFF', '#8A4DFF', '#00FFA2'] } },
@@ -2652,7 +2858,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const staticScene = (hex) => ({ id: 'static', name: 'Couleur fixe', gen: 'static', params: { color: hex } });
 
   /** Scène « musique », pilotée par le micro. */
-  const MUSIC_DEFAULTS = { mode: 'pulse', color: '#FF2FB2', floor: 0.06, palette: VIVID };
+  const MUSIC_DEFAULTS = { mode: 'show', color: '#FF2FB2', floor: 0.06, palette: VIVID, theme: 'auto', lead: 120 };
   const musicScene = (params) => ({ id: 'music', name: 'Au rythme du son', gen: 'music', params: Object.assign({}, MUSIC_DEFAULTS, params) });
 
   /** Couleurs représentatives d'une scène, pour dessiner sa vignette. */
@@ -2703,7 +2909,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return c.steps.length + (c.steps.length > 1 ? ' étapes' : ' étape') + ' · ' + dur + (c.loop ? ' · en boucle' : ' · une fois');
   }
 
-  L.scenes = { GEN, SHOWS, SCHEMA, GROUPS, LIBRARY, BREATHING, VIVID, RESTART_KEYS, MUSIC_DEFAULTS, isAnimated, seqSample, seqDuration, staticScene, musicScene, customScene, normalizeCustom, describeSteps, swatches, clock };
+  L.scenes = { GEN, SHOWS, SHOW_THEMES, THEME_ORDER, SCHEMA, GROUPS, LIBRARY, BREATHING, VIVID, RESTART_KEYS, MUSIC_DEFAULTS, isAnimated, seqSample, seqDuration, staticScene, musicScene, customScene, normalizeCustom, describeSteps, swatches, clock };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -3001,28 +3207,488 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
- * Lueur — écoute du micro pour les scènes musicales.
+ * Lueur — écoute de la musique pour les scènes musicales.
  *
- * Rien n'est enregistré ni envoyé : le son est analysé sur place (graves, médiums, aigus, temps forts)
- * et seul le résultat sert à calculer la couleur.
+ * Deux sources possibles : le micro (téléphone, ordinateur), ou le son de l'ordinateur lui-même,
+ * capté en partageant l'écran ou un onglet avec son audio (Chrome et Edge sur ordinateur).
+ *
+ * Rien n'est enregistré ni envoyé : le son est analysé sur place (graves, médiums, aigus, temps
+ * forts, tempo, passages calmes, montées, drops) et seul le résultat sert à calculer la couleur.
  */
 (function (root) {
   'use strict';
   const L = (root.Lueur = root.Lueur || {});
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
+  /* ------------------------------------------------------------------ Mesures d'une trame */
+
+  /**
+   * Mesures d'une trame de l'analyseur rapide (spectre en octets, échelle en décibels).
+   * prev : spectre de la trame précédente, mis à jour sur place. hz : largeur d'une case.
+   * flux : montée d'énergie depuis la trame précédente (sert à trouver les temps),
+   * hit : montée dans les médiums et les aigus (caisse claire, cymbales),
+   * level, bass, treble : niveaux entre 0 et 1 (1 = 90 dB au-dessus du plancher).
+   */
+  function features(bins, prev, hz) {
+    const n = bins.length;
+    const at = (f) => Math.max(1, Math.min(n - 1, Math.round(f / hz)));
+    const edges = [at(30), at(150), at(400), at(2000), at(10000)];
+    const fl = [0, 0, 0, 0];
+    const lv = [0, 0, 0, 0];
+    for (let band = 0; band < 4; band++) {
+      const a = edges[band];
+      const b = Math.max(a + 1, edges[band + 1]);
+      let f = 0;
+      let l = 0;
+      for (let i = a; i < b; i++) {
+        const v = bins[i];
+        const d = v - prev[i];
+        if (d > 0) f += d;
+        l += v;
+        prev[i] = v;
+      }
+      fl[band] = f / ((b - a) * 255);
+      lv[band] = l / ((b - a) * 255);
+    }
+    return {
+      flux: fl[0] + 0.7 * fl[1] + 0.5 * fl[2] + 0.35 * fl[3],
+      hit: 0.5 * fl[2] + fl[3],
+      level: Math.max(lv[0], lv[1], lv[2] * 0.95, lv[3] * 0.85),
+      bass: lv[0],
+      treble: lv[3],
+    };
+  }
+
+  /* ------------------------------------------------------------------ Tempo et passages */
+
+  const HOP = 20;          // ms entre deux cases de la grille d'analyse
+  const SIZE = 512;        // cases gardées : un peu plus de 10 s
+  const WIN = 400;         // cases utilisées pour trouver le tempo : 8 s
+  const MIN_BPM = 70;
+  const MAX_BPM = 180;
+  const DB = 90;           // les niveaux couvrent 90 dB : 1 dB = 1/90
+  const LOCK_ON = 0.22;    // régularité à partir de laquelle on suit le tempo (0,45 avant 5 s d'écoute)
+  const LOCK_OFF = 0.1;    // en dessous, trois fois de suite : on le lâche
+
+  const ema = (prev, value, dt, tau) => prev + (value - prev) * (1 - Math.exp(-dt / tau));
+  /** Préférence pour les tempos courants (autour de 120) quand deux sont possibles (90 ou 180…). */
+  const prior = (bpm) => Math.exp(-0.5 * (Math.log2(bpm / 120) / 0.9) ** 2);
+
+  /**
+   * Suit la musique trame après trame : tempo, position dans la mesure (anticipable),
+   * passages (calme, montée, drop, silence) et éclats des aigus. Pur calcul : testable sans micro.
+   */
+  class Rhythm {
+    constructor() { this.reset(); }
+
+    reset() {
+      this._grid(null);
+      this.last = null;
+      this.bpm = 0;
+      this.conf = 0;
+      this.locked = false;
+      this.anchorAt = 0;
+      this.anchorPos = 0;
+      this._phased = false;
+      this._weak = 0;
+      this._cand = 0;
+      this._candN = 0;
+      this.lv = null;
+      this._hist = [];
+      this._histAt = 0;
+      this.section = 'groove';
+      this.sectionAt = 0;
+      this.sectionPos = null;
+      this.sections = 0;
+      this.dropAt = null;
+      this.dropPos = null;
+      this.drops = 0;
+      this.hits = 0;
+      this.hitAt = 0;
+      this._hitAvg = 0;
+      this._quiet = 0;
+      this._hold = 0;
+      this._floor = 0;
+      this._silenceEnd = -1e9;
+      this._dipEnd = -1e9;
+      this._before = 'groove';
+      this._beforeAt = 0;
+      this._beforePos = null;
+      this.snap = {};
+    }
+
+    _grid(t) {
+      this.odf = new Float32Array(SIZE);
+      this.n = 0;
+      this.t0 = t;
+      this._nextTempo = 150;
+      this._nextPhase = 0;
+    }
+
+    /** Position en temps (battements) à l'instant t (ms) : un entier tombe sur un temps. */
+    pos(t) { return this.anchorPos + ((t - this.anchorAt) * this.bpm) / 60000; }
+
+    /** Ajoute une trame mesurée à l'instant t (ms). */
+    push(t, f) {
+      if (this.last !== null && t < this.last) t = this.last;
+      const gap = this.last === null ? Infinity : t - this.last;
+      if (gap > 1500) {
+        // Première trame, ou analyse interrompue (onglet endormi) : on repart d'une grille vide.
+        this._grid(t);
+        this.locked = false;
+        this._phased = false;
+      }
+      const dt = gap > 1500 ? HOP : gap;
+      this.last = t;
+      let i = Math.round((t - this.t0) / HOP);
+      if (i < this.n - 1) i = this.n - 1;
+      while (this.n <= i) { this.odf[this.n % SIZE] = 0; this.n++; }
+      this.odf[i % SIZE] += Math.max(0, f.flux || 0);
+      this._levels(t, dt, f);
+      this._hit(t, dt, f);
+      if (this.n >= this._nextTempo) { this._nextTempo = this.n + 25; this._tempo(); }
+      if (this.bpm && this.n >= this._nextPhase) { this._nextPhase = this.n + 5; this._phase(); }
+      this._sections(t, dt, f);
+    }
+
+    _at(i) { return i < 0 || i >= this.n || i < this.n - SIZE ? 0 : this.odf[i % SIZE]; }
+    _lin(x) { const a = Math.floor(x); const u = x - a; return this._at(a) * (1 - u) + this._at(a + 1) * u; }
+    _smooth(x) { return 0.25 * this._lin(x - 1) + 0.5 * this._lin(x) + 0.25 * this._lin(x + 1); }
+
+    /** Tempo : autocorrélation des montées d'énergie sur 8 s, comparée à des peignes de 70 à 180 bpm. */
+    _tempo() {
+      const N = Math.min(this.n, WIN);
+      if (N < 150) return;
+      const start = this.n - N;
+      const x = new Float32Array(N);
+      let mean = 0;
+      for (let k = 0; k < N; k++) { x[k] = this._smooth(start + k); mean += x[k]; }
+      mean /= N;
+      for (let k = 0; k < N; k++) x[k] -= mean;
+      const maxLag = Math.min(N - 40, Math.ceil((4 * 60000) / (MIN_BPM * HOP)) + 2);
+      const r = new Float32Array(maxLag + 2);
+      for (let l = 0; l <= maxLag + 1; l++) {
+        let s = 0;
+        for (let k = l; k < N; k++) s += x[k] * x[k - l];
+        r[l] = s / (N - l);
+      }
+      if (!(r[0] > 1e-12)) { this._weaken(); this._checkLock(false); return; }
+      const acf = (lag) => {
+        if (lag > maxLag) return 0;
+        const a = Math.floor(lag);
+        const u = lag - a;
+        return (r[a] * (1 - u) + r[a + 1] * u) / r[0];
+      };
+      const score = (bpm) => {
+        const tau = 60000 / (bpm * HOP);
+        let s = 0;
+        let w = 0;
+        for (let k = 1; k <= 4 && k * tau <= maxLag; k++) { s += acf(k * tau) / k; w += 1 / k; }
+        // Les musiques se divisent presque toujours en deux : le demi-temps compte aussi (évite 3/2 du tempo).
+        s += 0.5 * acf(tau / 2);
+        w += 0.5;
+        return s / w;
+      };
+      const list = [];
+      let bi = 0;
+      for (let i = 0, bpm = MIN_BPM; bpm <= MAX_BPM; i++, bpm += 0.5) {
+        list.push(score(bpm) * prior(bpm));
+        if (list[i] > list[bi]) bi = i;
+      }
+      let best = MIN_BPM + bi * 0.5;
+      if (bi > 0 && bi < list.length - 1) {
+        const a = list[bi - 1];
+        const b = list[bi];
+        const c = list[bi + 1];
+        const den = a - 2 * b + c;
+        if (den < 0) best += 0.5 * clamp((0.5 * (a - c)) / den, -0.5, 0.5);
+      }
+      const conf = Math.max(0, score(best));
+      this.conf = this.conf ? this.conf * 0.5 + conf * 0.5 : conf;
+
+      // Au tout début, il faut un rythme très net ; après 5 s d'écoute, un rythme régulier suffit.
+      const sure = this.conf >= this._lockLevel();
+      if (!this.bpm) {
+        if (sure) this._setBpm(best, true);
+      } else if (Math.abs(best - this.bpm) <= this.bpm * 0.03) {
+        // Petit ajustement, d'autant plus franc que le rythme est net (peu de dérive dans les passages calmes).
+        const k = 0.35 * clamp((this.conf - LOCK_OFF) / 0.3, 0, 1);
+        if (k > 0) this._setBpm(this.bpm + (best - this.bpm) * k, false);
+        this._cand = 0;
+        this._candN = 0;
+      } else if (this.conf >= LOCK_OFF) {
+        // Un autre tempo l'emporte : on attend qu'il se confirme (nouveau morceau, ou erreur d'octave).
+        if (this._cand && Math.abs(best - this._cand) <= this._cand * 0.03) this._candN++;
+        else { this._cand = best; this._candN = 1; }
+        const current = score(this.bpm) * prior(this.bpm);
+        if (this._candN >= 4 || (this._candN >= 2 && list[bi] > current * 1.5)) {
+          this._setBpm(best, true);
+          this._cand = 0;
+          this._candN = 0;
+        }
+      }
+      if (this.conf >= LOCK_ON) this._weak = 0;
+      else if (this.conf < LOCK_OFF) this._weaken();
+      this._checkLock(sure);
+    }
+
+    /**
+     * Verrou du tempo. Pendant un passage calme, une montée ou un silence, les percussions se taisent
+     * souvent sans que le tempo change : l'horloge continue sur sa lancée jusqu'à 30 s.
+     */
+    _checkLock(sure) {
+      const patient = this.section === 'calm' || this.section === 'build' || this.section === 'silence';
+      if (this.locked && this._weak >= (patient ? 60 : 3)) this.locked = false;
+      if (!this.locked && this._phased && this.bpm && sure) this.locked = true;
+    }
+
+    _lockLevel() { return this.n >= 250 ? LOCK_ON : 0.45; }
+
+    _weaken() {
+      this.conf *= 0.7;
+      this._weak++;
+    }
+
+    _setBpm(bpm, rephase) {
+      const now = this.last;
+      if (this.bpm > 0) this.anchorPos = this.pos(now);
+      else this.anchorPos = 0;
+      this.anchorAt = now;
+      this.bpm = clamp(bpm, MIN_BPM, MAX_BPM);
+      if (rephase) { this._phased = false; this._nextPhase = 0; }
+    }
+
+    /** Phase : à quel instant tombent les temps (peigne glissé sur les montées d'énergie récentes). */
+    _phase() {
+      const tau = 60000 / (this.bpm * HOP);
+      const avail = Math.min(this.n, SIZE) - 3;
+      const K = Math.min(16, Math.floor(avail / tau) - 1);
+      if (K < 3) return;
+      const ref = this.n - 2;
+      const steps = Math.max(3, Math.ceil(tau));
+      const sc = new Float32Array(steps);
+      let bj = 0;
+      for (let j = 0; j < steps; j++) {
+        let s = 0;
+        let w = 1;
+        for (let k = 0; k < K; k++) { s += w * this._smooth(ref - j - k * tau); w *= 0.85; }
+        sc[j] = s;
+        if (s > sc[bj]) bj = j;
+      }
+      let mean = 0;
+      for (let j = 0; j < steps; j++) mean += sc[j];
+      mean /= steps;
+      // Pas de temps nets en ce moment (passage sans percussions) : l'horloge continue sur sa lancée.
+      if (!(sc[bj] > 0) || sc[bj] < mean * 1.3) return;
+      const a = sc[(bj + steps - 1) % steps];
+      const c = sc[(bj + 1) % steps];
+      const den = a - 2 * sc[bj] + c;
+      const off = den < 0 ? clamp((0.5 * (a - c)) / den, -0.5, 0.5) : 0;
+      const beatAt = this.t0 + (ref - bj - off) * HOP;
+      const p = this.pos(beatAt);
+      const e = p - Math.round(p);
+      if (!this._phased) {
+        this.anchorPos = Math.round(p);
+        this.anchorAt = beatAt;
+        this._phased = true;
+        if (this.conf >= this._lockLevel()) this.locked = true;
+      } else {
+        // Recalage en douceur : l'horloge des temps ne fait pas de saut.
+        const now = this.last;
+        this.anchorPos = this.pos(now) - e * 0.15;
+        this.anchorAt = now;
+      }
+    }
+
+    _levels(t, dt, f) {
+      const g = this.lv;
+      if (!g) {
+        this._dipEnd = t; // il faut d'abord entendre du son continu avant de parler de silence
+        this._warm = t;
+        this.lv = { fast: f.level, mid: f.level, peak: f.level, bassFast: f.bass, bassMid: f.bass, bassPeak: f.bass, bassTop: f.bass, treb: f.treble };
+        return;
+      }
+      // Au début, les moyennes lentes se forment sur tout ce qui a été entendu (pas sur la première trame).
+      const age = t - this._warm;
+      const slow = Math.min(1500, Math.max(age, 100));
+      g.fast = ema(g.fast, f.level, dt, 80);
+      g.mid = ema(g.mid, f.level, dt, slow);
+      g.bassFast = ema(g.bassFast, f.bass, dt, 50);
+      g.bassMid = ema(g.bassMid, f.bass, dt, slow);
+      g.treb = ema(g.treb, f.treble, dt, slow);
+      // Maximums récents, qui redescendent lentement (0,15 dB par seconde).
+      // Les trois premières secondes, ils suivent simplement les moyennes (une seule trame forte ne compte pas).
+      const fall = (0.15 / DB) * (dt / 1000);
+      const warm = age < 3000;
+      g.peak = warm ? g.mid : Math.max(g.mid, g.peak - fall);
+      g.bassPeak = warm ? g.bassMid : Math.max(g.bassMid, g.bassPeak - fall);
+      g.prevTop = g.bassTop;
+      g.bassTop = warm ? Math.max(g.bassFast, g.bassMid) : Math.max(g.bassFast, g.bassTop - fall);
+      if (t - this._histAt >= 250) {
+        this._histAt = t;
+        this._hist.push([t, g.mid, g.treb]);
+        if (this._hist.length > 24) this._hist.shift();
+      }
+    }
+
+    /** Ce qu'a gagné un niveau (1 : général, 2 : aigus) en 4 s, en dB. */
+    _rise(k) {
+      const h = this._hist;
+      if (h.length < 12) return 0;
+      return (h[h.length - 1][k] - h[Math.max(0, h.length - 17)][k]) * DB;
+    }
+
+    /** Éclats des aigus : la caisse claire ou une cymbale dépasse nettement l'habitude. */
+    _hit(t, dt, f) {
+      const v = f.hit || 0;
+      const avg = this._hitAvg;
+      this._hitAvg = ema(avg, v, dt, 500);
+      if (v > avg * 2.5 + 0.02 && t - this.hitAt > 110) {
+        this.hits++;
+        this.hitAt = t;
+      }
+    }
+
+    _sections(t, dt, f) {
+      const g = this.lv;
+      const D = (x) => x * DB;
+      const S = this.section;
+      const since = t - this.sectionAt;
+
+      // Silence : coupure nette, ou niveau très en dessous du maximum récent. Lumière noire.
+      if (S === 'silence') {
+        this._floor = Math.min(this._floor, g.fast);
+        if (D(g.fast) > D(this._floor) + 9) {
+          this._silenceEnd = t;
+          this._dipEnd = t;
+          // Le son revient avec les basses : c'est un drop. Sinon, on reprend le passage d'avant :
+          // après un court silence, là où il en était (une montée continue de monter).
+          if (D(Math.max(f.bass, g.bassFast)) >= D(g.bassPeak) - 6) this._enter('drop', t);
+          else if (t - this.sectionAt < 1500) this._resume();
+          else this._enter(this._before === 'calm' ? 'calm' : 'groove', t);
+        }
+        return;
+      }
+      const quiet = D(g.fast) < D(g.mid) - 12 || D(g.fast) < D(g.peak) - 24;
+      if (quiet) this._quiet += dt;
+      else {
+        // Fin d'un creux : s'ils reviennent à chaque temps (grosse caisse seule), ce ne sont pas des silences.
+        if (this._quiet >= 60) this._dipEnd = t;
+        this._quiet = 0;
+      }
+      // Un silence suit un son continu. Dans un passage calme, les petits creux (fin d'une note
+      // tenue) ne comptent pas.
+      const steady = t - this._quiet - this._dipEnd > 1500;
+      if (steady && this._quiet >= (S === 'calm' ? 800 : 120)) {
+        this._floor = g.fast;
+        this._before = S;
+        this._beforeAt = this.sectionAt;
+        this._beforePos = this.sectionPos;
+        this._enter('silence', t);
+        return;
+      }
+
+      if (S === 'drop') {
+        // Le drop dure deux mesures, puis la musique continue « en rythme ».
+        if (since >= (this.locked ? (8 * 60000) / this.bpm : 4000)) this._enter('groove', t);
+        return;
+      }
+
+      const bassRel = D(g.bassMid) - D(g.bassPeak);
+      const lvlRel = D(g.mid) - D(g.peak);
+      const jump = D(g.bassFast) - D(g.bassMid);
+
+      // Drop : les basses reviennent d'un coup après un passage calme ou une montée…
+      if ((S === 'calm' || S === 'build') && jump >= 6 && D(g.bassFast) >= D(g.bassPeak) - 4) { this._enter('drop', t); return; }
+      // … ou juste après un silence, ou bien plus fort que tout ce qu'on a entendu jusque-là.
+      if (S === 'groove' && t - this._silenceEnd < 400 && since < 400 && D(g.bassFast) >= D(g.bassPeak) - 6) { this._enter('drop', t); return; }
+      if (S === 'groove' && since > 8000 && jump >= 8 && D(g.bassFast) >= D(g.prevTop) + 5) { this._enter('drop', t); return; }
+
+      if (S === 'groove') {
+        // Calme : les basses ou le volume restent nettement sous leur niveau récent.
+        this._hold = bassRel < -8 || lvlRel < -7 ? this._hold + dt : 0;
+        if (this._hold >= 1200) this._enter('calm', t);
+        return;
+      }
+
+      // Calme ou montée : retour progressif au rythme quand basses et volume reviennent.
+      this._hold = bassRel > -4 && lvlRel > -4 ? this._hold + dt : 0;
+      if (this._hold >= 600) { this._enter('groove', t); return; }
+      const rise = this._rise(1);
+      if (S === 'calm' && since > 1000 && (rise >= 4 || this._rise(2) >= 6)) { this._enter('build', t); return; }
+      if (S === 'build' && ((since > 3000 && rise <= -3) || since > 40000)) this._enter('calm', t);
+    }
+
+    /** Reprend le passage interrompu par un court silence, sans repartir de zéro. */
+    _resume() {
+      this.section = this._before;
+      this.sectionAt = this._beforeAt;
+      this.sectionPos = this._beforePos;
+      this.sections++;
+      this._hold = 0;
+      this._quiet = 0;
+    }
+
+    _enter(name, t) {
+      if (name === this.section) return;
+      this.section = name;
+      this.sectionAt = t;
+      this.sectionPos = this.locked ? this.pos(t) : null;
+      this.sections++;
+      this._hold = 0;
+      this._quiet = 0;
+      if (name === 'drop') {
+        this.dropAt = t;
+        this.dropPos = this.sectionPos;
+        this.drops++;
+      }
+    }
+
+    /** État courant, pour le calcul de la couleur (objet réutilisé d'une trame à l'autre). */
+    snapshot(t) {
+      const s = this.snap;
+      s.bpm = this.bpm;
+      s.conf = this.conf;
+      s.locked = this.locked;
+      s.at = t;
+      s.pos = this.bpm ? this.pos(t) : 0;
+      s.section = this.section;
+      s.sectionAt = this.sectionAt;
+      s.sectionPos = this.sectionPos;
+      s.sections = this.sections;
+      s.dropAt = this.dropAt;
+      s.dropPos = this.dropPos;
+      s.drops = this.drops;
+      s.hits = this.hits;
+      s.hitAt = this.hitAt;
+      return s;
+    }
+  }
+
+  /* ------------------------------------------------------------------ Écoute */
+
+  const blank = () => ({ level: 0, bass: 0, mid: 0, treble: 0, beats: 0, beatAt: 0, rhythm: null });
+
   class Mic {
     constructor() {
       this.active = false;
+      /** 'mic' (micro) ou 'screen' (son de l'ordinateur, par le partage d'écran ou d'onglet). */
+      this.source = 'mic';
       /** Sensibilité : 0,2 (peu sensible) à 3 (très sensible). */
       this.sensitivity = 1;
+      /** Appelé quand l'écoute s'arrête d'elle-même (partage arrêté depuis le navigateur, micro débranché). */
+      this.onEnded = null;
       this.stream = null;
       this.ctx = null;
       this.analyser = null;
+      this.fast = null;
       this.bins = null;
+      this.fbins = null;
+      this.fprev = null;
+      this.rhythm = new Rhythm();
       this._peak = 0.25;          // gain automatique : suit le niveau maximal récent
       this._avgBass = 0;
-      this._data = { level: 0, bass: 0, mid: 0, treble: 0, beats: 0, beatAt: 0 };
+      this._data = blank();
       this._lastSample = 0;
     }
 
@@ -3030,25 +3696,85 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       return typeof navigator !== 'undefined' && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) && !!(root.AudioContext || root.webkitAudioContext);
     }
 
-    /** Demande l'accès au micro. À appeler depuis un geste de l'utilisateur. */
-    async start() {
+    /** Le son de l'ordinateur peut-il être capté ? (partage d'écran avec audio : ordinateur seulement) */
+    get screenSupported() {
+      if (typeof navigator === 'undefined') return false;
+      const md = navigator.mediaDevices;
+      if (!md || typeof md.getDisplayMedia !== 'function' || !(root.AudioContext || root.webkitAudioContext)) return false;
+      const uad = navigator.userAgentData;
+      if (uad && typeof uad.mobile === 'boolean') return !uad.mobile;
+      return !/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
+    }
+
+    /** Commence l'écoute. À appeler depuis un geste de l'utilisateur. source : 'mic' ou 'screen'. */
+    async start(source) {
       if (this.active) return;
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
-      const AC = root.AudioContext || root.webkitAudioContext;
-      const ctx = new AC();
-      if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* reprendra au prochain geste */ } }
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.55;
-      ctx.createMediaStreamSource(stream).connect(analyser);
+      const screen = source === 'screen';
+      let stream;
+      if (screen) {
+        // La vidéo est obligatoire pour partager ; elle n'est pas utilisée (cadence réduite au minimum).
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { displaySurface: 'monitor', frameRate: { max: 5 } },
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, suppressLocalAudioPlayback: false },
+          systemAudio: 'include',
+          selfBrowserSurface: 'exclude',
+          surfaceSwitching: 'include',
+        });
+        if (!stream.getAudioTracks().length) {
+          for (const track of stream.getTracks()) track.stop();
+          const e = new Error('Le partage ne contient pas de son.');
+          e.name = 'NoAudioError';
+          throw e;
+        }
+      } else {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, video: false });
+      }
+      let ctx;
+      try {
+        const AC = root.AudioContext || root.webkitAudioContext;
+        ctx = new AC();
+        if (ctx.state === 'suspended') { try { await ctx.resume(); } catch (e) { /* reprendra au prochain geste */ } }
+        const input = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.55;
+        // Le son capté directement est bien plus fort qu'au micro : échelle élargie pour ne pas saturer.
+        if (screen) { analyser.minDecibels = -100; analyser.maxDecibels = -10; }
+        input.connect(analyser);
+        // Second analyseur, peu lissé, pour trouver les temps avec précision.
+        const fast = ctx.createAnalyser();
+        fast.fftSize = 1024;
+        fast.smoothingTimeConstant = 0.2;
+        fast.minDecibels = -100;
+        fast.maxDecibels = -10;
+        input.connect(fast);
+        this.analyser = analyser;
+        this.fast = fast;
+      } catch (e) {
+        for (const track of stream.getTracks()) track.stop();
+        if (ctx) { try { ctx.close(); } catch (err) { /* déjà fermé */ } }
+        throw e;
+      }
       this.stream = stream;
       this.ctx = ctx;
-      this.analyser = analyser;
-      this.bins = new Uint8Array(analyser.frequencyBinCount);
+      this.source = screen ? 'screen' : 'mic';
+      this.bins = new Uint8Array(this.analyser.frequencyBinCount);
+      this.fbins = new Uint8Array(this.fast.frequencyBinCount);
+      this.fprev = new Uint8Array(this.fast.frequencyBinCount);
+      this.rhythm.reset();
       this._peak = 0.25;
       this._avgBass = 0;
-      this._data = { level: 0, bass: 0, mid: 0, treble: 0, beats: 0, beatAt: 0 };
+      this._data = blank();
+      this._lastSample = 0;
       this.active = true;
+      // Partage arrêté depuis le bandeau du navigateur, ou micro débranché.
+      for (const track of stream.getAudioTracks()) {
+        track.addEventListener('ended', () => {
+          if (this.stream !== stream) return;
+          this.stop();
+          if (this.onEnded) this.onEnded();
+        });
+      }
     }
 
     stop() {
@@ -3057,11 +3783,13 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.stream = null;
       this.ctx = null;
       this.analyser = null;
+      this.fast = null;
       this.active = false;
-      this._data = { level: 0, bass: 0, mid: 0, treble: 0, beats: 0, beatAt: 0 };
+      this.rhythm.reset();
+      this._data = blank();
     }
 
-    /** Mesure courante : niveaux entre 0 et 1, compteur de temps forts et instant du dernier. */
+    /** Mesure courante : niveaux entre 0 et 1, temps forts, et suivi du rythme (tempo, passages). */
     sample(now) {
       if (!this.active) return null;
       if (now - this._lastSample < 12) return this._data; // une seule analyse par battement d'horloge
@@ -3098,11 +3826,16 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         d.beats++;
         d.beatAt = now;
       }
+
+      // Rythme : tempo, position dans la mesure, passages.
+      this.fast.getByteFrequencyData(this.fbins);
+      this.rhythm.push(now, features(this.fbins, this.fprev, this.ctx.sampleRate / this.fast.fftSize));
+      d.rhythm = this.rhythm.snapshot(now);
       return d;
     }
   }
 
-  L.audio = { Mic };
+  L.audio = { Mic, Rhythm, features, HOP, DB };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -3117,7 +3850,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const KEY = 'lueur:v1';
 
   const TABS = ['couleur', 'scenes', 'musique', 'atelier', 'appareil'];
-  const MUSIC_MODES = ['pulse', 'beat', 'spectrum'];
+  const MUSIC_MODES = ['show', 'pulse', 'beat', 'spectrum'];
+  /** Ambiances du réglage « Show » (voir SHOW_THEMES dans scenes.js). */
+  const MUSIC_THEMES = ['auto', 'neon', 'feu', 'glace', 'synthwave', 'rainbow'];
   const MAX_FAVORITES = 24;
   const MAX_CUSTOMS = 60;
 
@@ -3129,7 +3864,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     sceneParams: {},       // réglages retouchés des scènes, par identifiant
     customs: [],           // scènes de l'atelier : { id, name, loop, steps: [{ color, fade, hold }] }
     draft: null,           // scène en cours d'édition dans l'atelier
-    music: { mode: 'pulse', color: '#FF2FB2', sensitivity: 1 },
+    music: { mode: 'show', color: '#FF2FB2', sensitivity: 1, theme: 'auto', lead: 120 },
     keepAwake: true,
     autoReconnect: true,
     minGap: 30,
@@ -3185,6 +3920,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       if (MUSIC_MODES.includes(m.mode)) state.music.mode = m.mode;
       state.music.color = hex(m.color, state.music.color);
       if (Number.isFinite(m.sensitivity)) state.music.sensitivity = clamp(m.sensitivity, 0.2, 3);
+      if (MUSIC_THEMES.includes(m.theme)) state.music.theme = m.theme;
+      if (Number.isFinite(m.lead)) state.music.lead = clamp(Math.round(m.lead / 10) * 10, 0, 300);
     }
     if (typeof saved.keepAwake === 'boolean') state.keepAwake = saved.keepAwake;
     if (typeof saved.autoReconnect === 'boolean') state.autoReconnect = saved.autoReconnect;
@@ -3225,7 +3962,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
-  L.store = { KEY, DEFAULTS, TABS, MUSIC_MODES, MAX_FAVORITES, MAX_CUSTOMS, sanitize, load, save, flush, uid };
+  L.store = { KEY, DEFAULTS, TABS, MUSIC_MODES, MUSIC_THEMES, MAX_FAVORITES, MAX_CUSTOMS, sanitize, load, save, flush, uid };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -3452,7 +4189,11 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (!def) return '';
     if (!engine.power) return 'Éteinte';
     if (def.gen === 'static') return String(engine.params.color || '').toUpperCase();
-    if (def.gen === 'music') return mic.active ? 'À l’écoute de la musique' : 'Micro coupé';
+    if (def.gen === 'music') {
+      if (!mic.active) return 'Écoute coupée';
+      if (engine.params.mode === 'show' && engine.label) return engine.label;
+      return mic.source === 'screen' ? 'À l’écoute du son du PC' : 'À l’écoute de la musique';
+    }
     const label = engine.label;
     if (engine.ended) return label || 'Terminée';
     if (engine.paused) return label ? label + ' · en pause' : 'En pause';
@@ -4026,6 +4767,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   /* ------------------------------------------------------------------ Onglet Musique */
 
   const MUSIC_HELP = {
+    show: 'Comme un éclairagiste de concert : Lueur trouve le tempo, change de couleur à chaque temps, respire dans les passages calmes, accélère dans les montées, éclate au drop et s’éteint pendant les silences. Au drop, la lumière fait des éclairs rapides : à éviter en cas d’épilepsie photosensible.',
     pulse: 'La couleur choisie suit le volume : plus la musique est forte, plus la lumière brille.',
     beat: 'La lumière change de couleur à chaque temps fort (grosse caisse, basse), puis retombe.',
     spectrum: 'Les graves allument le rouge, les médiums le vert et les aigus le bleu.',
@@ -4045,6 +4787,28 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     return 'Impossible d’utiliser le micro' + (e && e.message ? ' : ' + e.message : '.');
   }
 
+  function screenError(e) {
+    const name = e && e.name;
+    if (name === 'NoAudioError') return 'Le partage ne contient pas de son. Recommencez en cochant « Partager aussi l’audio » en bas de la fenêtre de Chrome (avec Firefox ou Safari, ce n’est pas possible : utilisez Chrome ou Edge).';
+    if (name === 'NotAllowedError') {
+      return isFramed()
+        ? 'Dans cet aperçu, le son de l’ordinateur n’est pas accessible. Ouvrez Lueur directement dans le navigateur pour utiliser ce mode.'
+        : 'Partage annulé. Touchez à nouveau « Capter le son du PC » pour choisir ce qui joue la musique.';
+    }
+    return 'Impossible de capter le son de l’ordinateur' + (e && e.message ? ' : ' + e.message : '.');
+  }
+
+  /** Réglages de la scène musicale, tels que choisis dans l'onglet. */
+  const musicParams = () => ({ mode: state.music.mode, color: state.music.color, theme: state.music.theme, lead: state.music.lead });
+
+  let showStatusText = '';
+  function renderShowStatus() {
+    const on = mic.active && state.music.mode === 'show' && engine.def && engine.def.gen === 'music';
+    const text = on ? (engine.label || '') : '';
+    if (text !== showStatusText) { showStatusText = text; ui.showStatus.textContent = text; }
+    ui.showStatus.hidden = !text;
+  }
+
   function meterLoop() {
     const bars = [ui.mBass, ui.mMid, ui.mTreble];
     if (!mic.active) {
@@ -4055,42 +4819,70 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (currentTab === 'musique') {
       const d = mic.sample(Date.now());
       if (d) [d.bass, d.mid, d.treble].forEach((v, i) => { bars[i].style.width = Math.round(v * 100) + '%'; });
+      renderShowStatus();
     }
     root.requestAnimationFrame(meterLoop);
   }
 
-  async function toggleMic() {
-    if (mic.active) {
+  /** Commence (ou arrête) l'écoute : 'mic' pour le micro, 'screen' pour le son de l'ordinateur. */
+  async function listen(source) {
+    if (mic.active && mic.source === source) {
       start(S.staticScene(state.color));
       return;
     }
-    if (!mic.supported) {
+    const screen = source === 'screen';
+    if (!(screen ? mic.screenSupported : mic.supported)) {
       setNote(ui.micNote, root.isSecureContext === false
-        ? 'Le micro n’est accessible que depuis une adresse sécurisée (https).'
-        : 'Ce navigateur ne permet pas d’écouter le micro.');
+        ? 'Le son n’est accessible que depuis une adresse sécurisée (https).'
+        : screen ? 'Ce navigateur ne permet pas de capter le son de l’ordinateur. Utilisez Chrome ou Edge sur ordinateur.' : 'Ce navigateur ne permet pas d’écouter le micro.');
       return;
     }
+    if (mic.active) mic.stop();
     ui.mic.disabled = true;
+    ui.pcAudio.disabled = true;
     try {
-      await mic.start();
+      await mic.start(source);
     } catch (e) {
-      setNote(ui.micNote, micError(e));
+      setNote(ui.micNote, screen ? screenError(e) : micError(e));
       ui.mic.disabled = false;
+      ui.pcAudio.disabled = false;
+      if (engine.def && engine.def.gen === 'music') start(S.staticScene(state.color));
+      syncMusic();
       return;
     }
     ui.mic.disabled = false;
+    ui.pcAudio.disabled = false;
     setNote(ui.micNote, '');
     mic.sensitivity = state.music.sensitivity;
-    start(S.musicScene({ mode: state.music.mode, color: state.music.color }));
+    start(S.musicScene(musicParams()));
+    syncMusic();
     if (!meterOn) { meterOn = true; meterLoop(); }
   }
 
+  /** L'écoute s'est arrêtée d'elle-même : partage arrêté depuis le navigateur, ou micro débranché. */
+  function onListenEnded() {
+    const screen = mic.source === 'screen';
+    if (engine.def && engine.def.gen === 'music') start(S.staticScene(state.color));
+    setNote(ui.micNote, screen ? 'Le partage du son est terminé.' : 'Le micro s’est arrêté.');
+    syncMusic();
+  }
+
   function syncMusic() {
-    const on = mic.active;
-    ui.mic.textContent = on ? 'Couper le micro' : 'Activer le micro';
-    ui.mic.classList.toggle('primary', !on);
-    ui.musicHelp.textContent = MUSIC_HELP[state.music.mode];
-    ui.musicColorRow.hidden = state.music.mode !== 'pulse';
+    const src = mic.active ? mic.source : '';
+    const pc = mic.screenSupported;
+    ui.mic.textContent = src === 'mic' ? 'Couper le micro' : src === 'screen' ? 'Utiliser le micro' : 'Activer le micro';
+    ui.pcAudio.textContent = src === 'screen' ? 'Arrêter le son du PC' : 'Capter le son du PC';
+    ui.pcAudio.hidden = !pc;
+    ui.pcHelp.hidden = !pc || src === 'screen';
+    // Sur ordinateur, le son du PC est mis en avant ; sur téléphone, le micro.
+    ui.mic.classList.toggle('primary', !src && !pc);
+    ui.pcAudio.classList.toggle('primary', !src && pc);
+    const mode = state.music.mode;
+    ui.musicHelp.textContent = MUSIC_HELP[mode];
+    ui.musicColorRow.hidden = mode !== 'pulse';
+    ui.musicThemeRow.hidden = mode !== 'show';
+    ui.musicLeadRow.hidden = mode !== 'show';
+    renderShowStatus();
   }
 
   function setupMusic() {
@@ -4119,7 +4911,24 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       ui.musicSensOut.textContent = percent(m.sensitivity);
       save();
     });
-    ui.mic.addEventListener('click', toggleMic);
+    ui.musicTheme.value = m.theme;
+    ui.musicTheme.addEventListener('change', () => {
+      m.theme = ui.musicTheme.value;
+      save();
+      if (engine.def && engine.def.gen === 'music') engine.setParam('theme', m.theme);
+    });
+    const leadText = () => m.lead + '\u00a0ms';
+    ui.musicLead.value = String(m.lead);
+    ui.musicLeadOut.textContent = leadText();
+    ui.musicLead.addEventListener('input', () => {
+      m.lead = Number(ui.musicLead.value);
+      ui.musicLeadOut.textContent = leadText();
+      save();
+      if (engine.def && engine.def.gen === 'music') engine.setParam('lead', m.lead);
+    });
+    ui.mic.addEventListener('click', () => listen('mic'));
+    ui.pcAudio.addEventListener('click', () => listen('screen'));
+    mic.onEnded = onListenEnded;
     syncMusic();
   }
 
@@ -4945,6 +5754,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       wheel: 'wheel', thumb: 'wheel-thumb', hex: 'hex', hexChip: 'hex-chip', favAdd: 'fav-add', basic: 'basic', favs: 'favs', favEdit: 'fav-edit', favEmpty: 'fav-empty',
       sleep: 'sleep', sleepNote: 'sleep-note', sceneGroups: 'scene-groups',
       mic: 'mic', micNote: 'mic-note', mBass: 'm-bass', mMid: 'm-mid', mTreble: 'm-treble', musicHelp: 'music-help', musicColorRow: 'music-color-row', musicColor: 'music-color', musicSens: 'music-sens', musicSensOut: 'music-sens-out',
+      pcAudio: 'pc-audio', pcHelp: 'pc-help', showStatus: 'show-status', musicThemeRow: 'music-theme-row', musicTheme: 'music-theme', musicLeadRow: 'music-lead-row', musicLead: 'music-lead', musicLeadOut: 'music-lead-out',
       edTitle: 'ed-title', edReset: 'ed-reset', edName: 'ed-name', edSteps: 'ed-steps', edAdd: 'ed-add', edLoop: 'ed-loop', edDuration: 'ed-duration', edStrip: 'ed-strip', edError: 'ed-error', edTry: 'ed-try', edSave: 'ed-save',
       customList: 'custom-list', customEmpty: 'custom-empty', tpl: 'tpl', tplUse: 'tpl-use', io: 'io', ioMsg: 'io-msg', ioExport: 'io-export', ioCopy: 'io-copy', ioImport: 'io-import',
       devStatus: 'dev-status', devStatusText: 'dev-status-text', devNote: 'dev-note', devConnect: 'dev-connect', devDisconnect: 'dev-disconnect', devAll: 'dev-all', devAllBox: 'dev-all-box', devRefresh: 'dev-refresh', devHowto: 'dev-howto',
