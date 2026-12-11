@@ -673,6 +673,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   white-space: pre;
   color: var(--muted);
 }
+.log.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip-btn { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--raised); font-size: 14px; font-weight: 600; }
@@ -1098,6 +1099,23 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         </div>
       </details>
 
+      <details class="card" id="diag-box">
+        <summary>Diagnostic Bluetooth</summary>
+        <div class="details-body">
+          <p class="note">Montre tout ce que la lumière propose en Bluetooth et écoute tous ses canaux, sans lui envoyer aucune commande. Sert à savoir si son bouton parle au téléphone, et si elle accepte une mise à jour de son programme interne.</p>
+          <ol class="howto">
+            <li>Connectez la lumière.</li>
+            <li>Touchez « Analyser la lumière ».</li>
+            <li>Appuyez une fois sur le bouton de la lumière.</li>
+            <li>Touchez « Copier le rapport » et envoyez-le.</li>
+          </ol>
+          <div class="actions"><button type="button" class="btn primary" id="diag-run" disabled>Analyser la lumière</button></div>
+          <p class="note" id="diag-msg" role="status" hidden></p>
+          <pre class="log wrap" id="diag-out" tabindex="0" aria-label="Rapport du diagnostic Bluetooth" hidden></pre>
+          <div class="actions" id="diag-actions" hidden><button type="button" class="btn small" id="diag-copy">Copier le rapport</button></div>
+        </div>
+      </details>
+
       <details class="card" id="lab-box">
         <summary>Laboratoire</summary>
         <div class="details-body">
@@ -1397,18 +1415,43 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   /* ------------------------------------------------------------------ Web Bluetooth */
 
+  /*
+   * Diagnostic : Web Bluetooth ne laisse voir que les services nommés à l'avance. On nomme donc, en
+   * plus de celui de la lumière, les plus probables : les services standard (batterie, informations
+   * sur l'appareil), ceux qui suivent le modèle des puces Telink (même début que le service de la
+   * lumière, de …1910 à …191F) et quelques services « maison » courants.
+   */
+  const EXTRA_SERVICES = [
+    'battery_service',
+    'device_information',
+    ...Array.from({ length: 16 }, (_, i) => '00010203-0405-0607-0809-0a0b0c0d19' + (0x10 + i).toString(16)),
+    0xff00, 0xffd0, 0xffe0, 0xfff0, 0xfee7,
+  ];
+  /** Services standard dont le diagnostic lit les valeurs (informations, batterie). Rien d'autre n'est lu. */
+  const INFO_SERVICES = new Set(['0000180a-0000-1000-8000-00805f9b34fb', '0000180f-0000-1000-8000-00805f9b34fb']);
+  const PROPS = ['read', 'write', 'writeWithoutResponse', 'notify', 'indicate'];
+  const bytesOf = (v) => new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+
   class WebBluetoothTransport {
     constructor() {
       this.kind = 'web';
       this.device = null;
       this.char = null;
       this.noResp = false;
+      /** Vrai si la lumière prévient le téléphone (notifications) sur la caractéristique de commande. */
+      this.notifying = false;
       this.onnotify = null;
       this.ondisconnect = null;
-      this._onDisc = () => { this.char = null; if (this.ondisconnect) this.ondisconnect(); };
+      this._inspected = [];
+      this._onDisc = () => {
+        this.char = null;
+        this.notifying = false;
+        this._inspected = [];
+        if (this.ondisconnect) this.ondisconnect();
+      };
       this._onValue = (e) => {
         const v = e.target.value;
-        if (v && this.onnotify) this.onnotify(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)));
+        if (v && this.onnotify) this.onnotify(bytesOf(v));
       };
     }
 
@@ -1438,7 +1481,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     /** Ouvre le sélecteur d'appareils du navigateur. À appeler depuis un geste de l'utilisateur. */
     async request(opts) {
-      const optionalServices = [P.SERVICE_UUID, 'battery_service'];
+      const optionalServices = [...new Set([P.SERVICE_UUID, ...EXTRA_SERVICES])];
       const options = opts && opts.acceptAll
         ? { acceptAllDevices: true, optionalServices }
         : { filters: [{ namePrefix: P.DEVICE_NAME }, { services: [P.SERVICE_UUID] }], optionalServices };
@@ -1476,7 +1519,66 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       // Même règle qu'Android : si la caractéristique accepte l'écriture sans réponse, on l'utilise (plus rapide).
       this.noResp = !!props.writeWithoutResponse && typeof char.writeValueWithoutResponse === 'function';
       this.char = char;
+      this.notifying = notify;
       return { notify, canRead: !!props.read, writeMode: this.noResp ? 'sans réponse' : 'avec réponse' };
+    }
+
+    /**
+     * Diagnostic, sans jamais écrire dans les caractéristiques de la lumière (seul l'abonnement aux
+     * notifications, géré par le navigateur, la touche) : liste les services et caractéristiques
+     * que le navigateur laisse voir, lit les informations standard (fabricant, versions, batterie)
+     * et écoute toutes les caractéristiques qui savent prévenir le téléphone. Ce qui arrive ensuite
+     * sur ces canaux est passé à onValue(uuid de la caractéristique, octets), jusqu'à stopInspect()
+     * ou la déconnexion. Renvoie [{ uuid, error, chars: [{ uuid, props, value, listening, error }] }].
+     */
+    async inspect(onValue) {
+      if (!this.connected) throw fail('not-connected');
+      this.stopInspect();
+      const services = await withTimeout(this.device.gatt.getPrimaryServices(), 10000, 'timeout');
+      const report = [];
+      for (const service of services) {
+        const entry = { uuid: service.uuid, error: '', chars: [] };
+        let chars = [];
+        try {
+          chars = await withTimeout(service.getCharacteristics(), 10000, 'timeout');
+        } catch (e) {
+          entry.error = e.code || e.name || 'erreur';
+        }
+        for (const c of chars) {
+          const p = c.properties || {};
+          const item = { uuid: c.uuid, props: PROPS.filter((k) => p[k]), value: null, listening: false, error: '' };
+          if (INFO_SERVICES.has(service.uuid) && p.read) {
+            try { item.value = bytesOf(await withTimeout(c.readValue(), 5000, 'timeout')); } catch (e) { item.error = 'lecture refusée'; }
+          }
+          if (p.notify || p.indicate) {
+            if (service.uuid === P.SERVICE_UUID && c.uuid === P.CHAR_UUID) {
+              item.listening = this.notifying; // déjà écoutée par la liaison
+            } else {
+              try {
+                const handler = (e) => { const v = e.target.value; if (v) onValue(c.uuid, bytesOf(v)); };
+                await withTimeout(c.startNotifications(), 5000, 'timeout');
+                c.addEventListener('characteristicvaluechanged', handler);
+                this._inspected.push([c, handler]);
+                item.listening = true;
+              } catch (e) {
+                item.error = 'écoute refusée';
+              }
+            }
+          }
+          entry.chars.push(item);
+        }
+        report.push(entry);
+      }
+      return report;
+    }
+
+    /** Arrête l'écoute des canaux ouverte par inspect(). */
+    stopInspect() {
+      for (const [c, handler] of this._inspected) {
+        c.removeEventListener('characteristicvaluechanged', handler);
+        try { Promise.resolve(c.stopNotifications()).catch(() => {}); } catch (e) { /* liaison déjà coupée */ }
+      }
+      this._inspected = [];
     }
 
     async write(bytes) {
@@ -1489,8 +1591,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     async read() {
       if (!this.char) throw fail('not-connected');
-      const v = await this.char.readValue();
-      return new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
+      return bytesOf(await this.char.readValue());
     }
 
     /** Service de batterie standard (0x180F), s'il existe : solution de repli pour le niveau de batterie. */
@@ -1503,7 +1604,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     }
 
     close() {
+      this.stopInspect();
       this.char = null;
+      this.notifying = false;
       try { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) { /* déjà coupé */ }
     }
   }
@@ -1838,7 +1941,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     _onNotify(bytes) {
       const parsed = P.parseFrame(bytes);
-      this._emit('rx', { bytes, parsed });
+      // spontaneous : aucune question n'attendait de réponse et ce n'est pas un simple accusé de
+      // réception d'un envoi : la lumière a parlé d'elle-même (bouton, changement d'état…).
+      this._emit('rx', { bytes, parsed, spontaneous: !this._waiter && parsed.type !== P.CMD.ACK });
       const w = this._waiter;
       if (!w) return;
       const done = (value) => {
@@ -4346,6 +4451,107 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     ui.devHowto.hidden = st === 'connected';
     setNote(ui.devNote, st === 'idle' ? devMessage || availabilityText() : '');
     renderInfo();
+    renderDiag();
+  }
+
+  /* Diagnostic Bluetooth : tout ce que la lumière propose, sans lui envoyer aucune commande */
+
+  const GATT_NAMES = {
+    '00010203-0405-0607-0809-0a0b0c0d1911': 'service de la lumière, utilisé par Lueur',
+    '00010203-0405-0607-0809-0a0b0c0d2b19': 'commandes de la lumière, utilisées par Lueur',
+    '00010203-0405-0607-0809-0a0b0c0d1910': 'service de données (modèle Telink)',
+    '00010203-0405-0607-0809-0a0b0c0d1912': 'probablement la mise à jour du programme interne (modèle Telink)',
+    '00010203-0405-0607-0809-0a0b0c0d2b12': 'probablement la mise à jour du programme interne (modèle Telink)',
+    '0000180a-0000-1000-8000-00805f9b34fb': 'informations sur l’appareil',
+    '0000180f-0000-1000-8000-00805f9b34fb': 'batterie',
+    '00002a19-0000-1000-8000-00805f9b34fb': 'niveau de batterie',
+    '00002a23-0000-1000-8000-00805f9b34fb': 'identifiant système',
+    '00002a24-0000-1000-8000-00805f9b34fb': 'modèle',
+    '00002a25-0000-1000-8000-00805f9b34fb': 'numéro de série',
+    '00002a26-0000-1000-8000-00805f9b34fb': 'version du micrologiciel',
+    '00002a27-0000-1000-8000-00805f9b34fb': 'version du matériel',
+    '00002a28-0000-1000-8000-00805f9b34fb': 'version du logiciel',
+    '00002a29-0000-1000-8000-00805f9b34fb': 'fabricant',
+    '00002a50-0000-1000-8000-00805f9b34fb': 'identifiant PnP',
+  };
+  const PROP_NAMES = { read: 'lecture', write: 'écriture', writeWithoutResponse: 'écriture sans réponse', notify: 'notification', indicate: 'indication' };
+
+  /** Identifiant lisible : 0x180A pour les standards, …1912 pour le modèle Telink, sinon complet. */
+  function shortUuid(uuid) {
+    const u = String(uuid).toLowerCase();
+    const std = /^0000([0-9a-f]{4})-0000-1000-8000-00805f9b34fb$/.exec(u);
+    if (std) return '0x' + std[1].toUpperCase();
+    if (u.startsWith('00010203-0405-0607-0809-0a0b0c0d')) return '…' + u.slice(-4).toUpperCase();
+    return u;
+  }
+
+  let diagReport = null;
+  let diagActive = false;
+
+  function diagLines(report) {
+    const listening = report.reduce((n, s) => n + s.chars.filter((c) => c.listening).length, 0);
+    const lines = [report.length + (report.length > 1 ? ' services visibles' : ' service visible') + ', ' + listening + (listening > 1 ? ' canaux' : ' canal') + ' en écoute'];
+    for (const s of report) {
+      const name = GATT_NAMES[s.uuid];
+      lines.push('Service ' + shortUuid(s.uuid) + (name ? ' : ' + name : '') + (s.error ? ' (contenu illisible : ' + s.error + ')' : ''));
+      for (const c of s.chars) {
+        let line = '  ' + shortUuid(c.uuid) + ' [' + (c.props.map((p) => PROP_NAMES[p]).join(', ') || 'aucune propriété') + ']';
+        if (GATT_NAMES[c.uuid]) line += ' ' + GATT_NAMES[c.uuid];
+        if (c.value) {
+          const ascii = P.asciiOf(c.value);
+          line += ' = ' + (P.toHex(c.value) || 'vide') + (ascii.length >= 3 ? ' « ' + ascii + ' »' : '');
+        }
+        if (c.listening) line += ' · écoutée';
+        if (c.error) line += ' · ' + c.error;
+        lines.push(line);
+      }
+    }
+    return lines;
+  }
+
+  function renderDiag() {
+    if (!ui.diagRun) return;
+    const can = typeof transport.inspect === 'function';
+    ui.diagRun.disabled = !can || link.state !== 'connected';
+    ui.diagRun.textContent = diagReport ? 'Analyser à nouveau' : 'Analyser la lumière';
+    if (!can) setNote(ui.diagMsg, 'Le diagnostic n’est disponible que dans le navigateur.', 'warn');
+  }
+
+  /** Message reçu sur un canal écouté par le diagnostic : dans le journal, et signalé tout de suite. */
+  function onDiagValue(uuid, bytes) {
+    const ascii = P.asciiOf(bytes);
+    logPush({ time: Date.now(), dir: 'rx', color: false, count: 1, hex: P.toHex(bytes), text: 'Canal ' + shortUuid(uuid) + (ascii.length >= 3 ? ' « ' + ascii + ' »' : '') });
+    toast('Message reçu de la lumière (canal ' + shortUuid(uuid) + ').');
+  }
+
+  async function diagRun() {
+    if (link.state !== 'connected' || typeof transport.inspect !== 'function') { renderDiag(); return; }
+    ui.diagRun.disabled = true;
+    setNote(ui.diagMsg, 'Analyse en cours…', '');
+    try {
+      diagReport = await transport.inspect(onDiagValue);
+      diagActive = true;
+      const lines = diagLines(diagReport);
+      logNote('Diagnostic : ' + lines[0]);
+      ui.diagOut.textContent = lines.join('\n');
+      ui.diagOut.hidden = false;
+      ui.diagActions.hidden = false;
+      setNote(ui.diagMsg, 'Analyse terminée. Appuyez maintenant une fois sur le bouton de la lumière : si elle envoie quelque chose, un message s’affiche en bas de l’écran. Touchez ensuite « Copier le rapport ».', '');
+    } catch (e) {
+      setNote(ui.diagMsg, 'L’analyse a échoué (' + (e.code || e.name || 'erreur') + '). Déconnectez puis reconnectez la lumière, et réessayez.', 'crit');
+    }
+    renderDiag();
+  }
+
+  function setupDiag() {
+    ui.diagRun.addEventListener('click', diagRun);
+    ui.diagCopy.addEventListener('click', async () => {
+      const text = ['Diagnostic Bluetooth de Lueur', ...diagLines(diagReport || []), '', 'Journal des échanges', ...logLines()].join('\n');
+      const ok = await copyText(text);
+      toast(ok ? 'Rapport copié : collez-le dans votre message.' : 'Copie impossible ici.');
+    });
+    link.on('state', (e) => { if (e.state !== 'connected') diagActive = false; });
+    renderDiag();
   }
 
   /* Journal des échanges */
@@ -4360,7 +4566,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     if (!logTimer) logTimer = setTimeout(renderLog, 300);
   }
 
-  function logFrame(dir, bytes, parsed) {
+  function logFrame(dir, bytes, parsed, spontaneous) {
     const isColor = dir === 'tx' && bytes.length === 11 && bytes[3] === P.CMD.COLOR;
     const last = log[log.length - 1];
     if (isColor && last && last.color) {
@@ -4377,6 +4583,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       const ascii = P.asciiOf(parsed.payload);
       if (ascii.length >= 3) text += ' « ' + ascii + ' »';
       if (!parsed.checksumOk) text += ' (somme de contrôle inattendue)';
+      if (spontaneous) text += ' · envoyé spontanément';
     }
     logPush({ time: Date.now(), dir, color: isColor, count: 1, hex: P.toHex(bytes), text });
   }
@@ -4499,7 +4706,10 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     });
     link.on('info', () => renderConn());
     link.on('tx', (bytes) => logFrame('tx', bytes));
-    link.on('rx', (e) => logFrame('rx', e.bytes, e.parsed));
+    link.on('rx', (e) => {
+      logFrame('rx', e.bytes, e.parsed, e.spontaneous);
+      if (e.spontaneous && diagActive) toast('Message reçu de la lumière.');
+    });
     link.on('error', (e) => logNote('Échec d’envoi' + (e && (e.code || e.name) ? ' (' + (e.code || e.name) + ')' : '')));
 
     try {
@@ -4627,6 +4837,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       fBattery: 'f-battery', fFirmware: 'f-firmware', fHardware: 'f-hardware', fWrite: 'f-write', devInfoNote: 'dev-info-note',
       optAwake: 'opt-awake', optReconnect: 'opt-reconnect', optGap: 'opt-gap', optGapOut: 'opt-gap-out',
       logBox: 'log-box', log: 'log', logCopy: 'log-copy', logClear: 'log-clear',
+      diagRun: 'diag-run', diagMsg: 'diag-msg', diagOut: 'diag-out', diagActions: 'diag-actions', diagCopy: 'diag-copy',
       labHex: 'lab-hex', labPreview: 'lab-preview', labPresets: 'lab-presets', labSend: 'lab-send', labMsg: 'lab-msg',
       sheet: 'found-sheet', foundStatus: 'found-status', foundList: 'found-list', foundAll: 'found-all', foundRetry: 'found-retry', foundCancel: 'found-cancel',
     };
@@ -4656,6 +4867,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     setupMusic();
     setupAtelier();
     setupDevice();
+    setupDiag();
     setupPicker();
 
     doc.addEventListener('input', (e) => { if (e.target && e.target.type === 'range') syncRange(e.target); }, true);
