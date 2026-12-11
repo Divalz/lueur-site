@@ -3,7 +3,7 @@
  * La page est gardée en cache : une fois ouverte une première fois, l'application se lance sans réseau.
  * À chaque visite en ligne, la copie est rafraîchie en arrière-plan pour la fois suivante.
  */
-const CACHE = 'lueur-a9bb251561';
+const CACHE = 'lueur-a4716d9cc1';
 const ASSETS = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', (event) => {

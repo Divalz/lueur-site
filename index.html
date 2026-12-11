@@ -1288,6 +1288,8 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
   const SERVICE_UUID = '00010203-0405-0607-0809-0a0b0c0d1911';
   const CHAR_UUID = '00010203-0405-0607-0809-0a0b0c0d2b19';
+  /** Voisine de la caractéristique de commande (lecture, notifications) : très probablement le canal où la lumière répond. */
+  const REPLY_UUID = '00010203-0405-0607-0809-0a0b0c0d2b18';
   const DEVICE_NAME = 'YOASOBI';
 
   const CMD = { COLOR: 0x00, SEAT_WRITE: 0x10, GET: 0x50, SESSION: 0x51, ACK: 0x53 };
@@ -1376,7 +1378,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   /** Vrai si le corps de commande écrirait les données de siège enregistrées pour le concert. */
   const isSeatWrite = (body) => body.length > 0 && body[0] === CMD.SEAT_WRITE;
 
-  L.protocol = { SERVICE_UUID, CHAR_UUID, DEVICE_NAME, CMD, GET, buildFrame, colorFrame, queryFrame, endSessionFrame, parseFrame, toHex, fromHex, asciiOf, batteryOf, describe, isSeatWrite };
+  L.protocol = { SERVICE_UUID, CHAR_UUID, REPLY_UUID, DEVICE_NAME, CMD, GET, buildFrame, colorFrame, queryFrame, endSessionFrame, parseFrame, toHex, fromHex, asciiOf, batteryOf, describe, isSeatWrite };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
 
 /*
@@ -1438,14 +1440,17 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.device = null;
       this.char = null;
       this.noResp = false;
-      /** Vrai si la lumière prévient le téléphone (notifications) sur la caractéristique de commande. */
+      /** Vrai si la lumière peut prévenir le téléphone (notifications) sur au moins un de ses canaux. */
       this.notifying = false;
+      /** Canaux pris en charge par la liaison : uuid → 'listening' (écouté) ou 'refused' (écoute refusée). */
+      this.channelStatus = new Map();
       this.onnotify = null;
       this.ondisconnect = null;
+      this._listened = [];
+      this._readChar = null;
       this._inspected = [];
       this._onDisc = () => {
-        this.char = null;
-        this.notifying = false;
+        this._forget();
         this._inspected = [];
         if (this.ondisconnect) this.ondisconnect();
       };
@@ -1491,36 +1496,69 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         try { if (this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) { /* déjà coupé */ }
       }
       this.device = device;
-      this.char = null;
+      this._forget();
       device.addEventListener('gattserverdisconnected', this._onDisc);
     }
 
-    /** Connexion GATT puis recherche du service et de la caractéristique de commande. */
+    /** Oublie les canaux de la liaison (déconnexion, fermeture, nouvelle connexion). */
+    _forget() {
+      for (const c of this._listened) c.removeEventListener('characteristicvaluechanged', this._onValue);
+      this._listened = [];
+      this._readChar = null;
+      this.channelStatus = new Map();
+      this.char = null;
+      this.notifying = false;
+    }
+
+    /**
+     * Connexion GATT, recherche de la caractéristique de commande, puis écoute des réponses. La lumière
+     * YOASOBI refuse les notifications sur sa caractéristique de commande (…2B19) mais les accepte sur
+     * sa voisine …2B18, qui sert très probablement à répondre : on écoute chacune quand c'est possible.
+     */
     async open() {
       if (!this.device) throw fail('no-device');
       const server = await withTimeout(this.device.gatt.connect(), 15000, 'timeout');
-      let char;
+      let service, char;
       try {
-        const service = await withTimeout(server.getPrimaryService(P.SERVICE_UUID), 10000, 'timeout');
+        service = await withTimeout(server.getPrimaryService(P.SERVICE_UUID), 10000, 'timeout');
         char = await withTimeout(service.getCharacteristic(P.CHAR_UUID), 10000, 'timeout');
       } catch (e) {
         if (e && e.name === 'NotFoundError') throw fail('wrong-device');
         throw e;
       }
-      const props = char.properties || {};
-      let notify = false;
-      if (props.notify || props.indicate) {
+      let reply = null;
+      try {
+        reply = await withTimeout(service.getCharacteristic(P.REPLY_UUID), 5000, 'timeout');
+      } catch (e) { /* pas de canal de réponse séparé : la caractéristique de commande fera l'affaire */ }
+      if (reply === char) reply = null;
+      this._forget();
+      const status = new Map();
+      for (const c of [reply, char]) {
+        const p = (c && c.properties) || {};
+        if (!p.notify && !p.indicate) continue;
         try {
-          await char.startNotifications();
-          char.addEventListener('characteristicvaluechanged', this._onValue);
-          notify = true;
-        } catch (e) { /* la couleur fonctionne sans les notifications ; seule la batterie en dépend */ }
+          await withTimeout(c.startNotifications(), 8000, 'timeout');
+          c.addEventListener('characteristicvaluechanged', this._onValue);
+          this._listened.push(c);
+          status.set(c.uuid, 'listening');
+        } catch (e) {
+          status.set(c.uuid, 'refused'); // la couleur fonctionne sans ; seules la batterie et les versions en dépendent
+        }
       }
+      const props = char.properties || {};
       // Même règle qu'Android : si la caractéristique accepte l'écriture sans réponse, on l'utilise (plus rapide).
       this.noResp = !!props.writeWithoutResponse && typeof char.writeValueWithoutResponse === 'function';
+      // Sans notification, la liaison relit la réponse : de préférence sur le canal de réponse.
+      this._readChar = reply && reply.properties && reply.properties.read ? reply : props.read ? char : null;
       this.char = char;
-      this.notifying = notify;
-      return { notify, canRead: !!props.read, writeMode: this.noResp ? 'sans réponse' : 'avec réponse' };
+      this.channelStatus = status;
+      this.notifying = this._listened.length > 0;
+      return {
+        notify: this.notifying,
+        canRead: !!this._readChar,
+        writeMode: this.noResp ? 'sans réponse' : 'avec réponse',
+        channels: this._listened.map((c) => c.uuid),
+      };
     }
 
     /**
@@ -1551,8 +1589,10 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
             try { item.value = bytesOf(await withTimeout(c.readValue(), 5000, 'timeout')); } catch (e) { item.error = 'lecture refusée'; }
           }
           if (p.notify || p.indicate) {
-            if (service.uuid === P.SERVICE_UUID && c.uuid === P.CHAR_UUID) {
-              item.listening = this.notifying; // déjà écoutée par la liaison
+            if (service.uuid === P.SERVICE_UUID && this.channelStatus.has(c.uuid)) {
+              // Canal pris en charge par la liaison : écouté par elle, ou refusé dès la connexion.
+              item.listening = this.channelStatus.get(c.uuid) === 'listening';
+              if (!item.listening) item.error = 'écoute refusée';
             } else {
               try {
                 const handler = (e) => { const v = e.target.value; if (v) onValue(c.uuid, bytesOf(v)); };
@@ -1591,7 +1631,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     async read() {
       if (!this.char) throw fail('not-connected');
-      return bytesOf(await this.char.readValue());
+      return bytesOf(await (this._readChar || this.char).readValue());
     }
 
     /** Service de batterie standard (0x180F), s'il existe : solution de repli pour le niveau de batterie. */
@@ -1605,8 +1645,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
 
     close() {
       this.stopInspect();
-      this.char = null;
-      this.notifying = false;
+      this._forget();
       try { if (this.device && this.device.gatt.connected) this.device.gatt.disconnect(); } catch (e) { /* déjà coupé */ }
     }
   }
@@ -1756,7 +1795,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
     }
 
     _blankInfo() {
-      return { name: '', notify: false, canRead: false, writeMode: '', battery: null, batteryAt: 0, firmware: '', hardware: '', responsive: null };
+      return { name: '', notify: false, canRead: false, writeMode: '', channels: [], battery: null, batteryAt: 0, firmware: '', hardware: '', responsive: null };
     }
 
     on(event, fn) { (this._handlers[event] = this._handlers[event] || []).push(fn); return this; }
@@ -1824,6 +1863,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       this.info.notify = !!caps.notify;
       this.info.canRead = !!caps.canRead;
       this.info.writeMode = caps.writeMode || '';
+      this.info.channels = Array.isArray(caps.channels) ? caps.channels : [];
       this._sent = null;
       this._errors = 0;
       const epoch = ++this._epoch;
@@ -1987,12 +2027,16 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
         }
         let res = await answer;
         if (!res && expect !== null && !this.info.notify && this.info.canRead && typeof this.t.read === 'function' && this.connected) {
-          // Sans notifications, on tente de relire la valeur de la caractéristique.
+          // Sans notifications, on tente de relire la réponse. Un refus de la lumière n'est pas un échec
+          // d'envoi : il est seulement noté, sans compter parmi les erreurs qui finissent par couper la liaison.
           try {
             await sleep(120);
-            const raw = await this._enqueue(() => this.t.read(), null);
-            const parsed = P.parseFrame(raw);
-            if (raw.length >= 5 && parsed.checksumOk) { this._emit('rx', { bytes: raw, parsed }); res = parsed; }
+            const raw = await this._enqueue(() => Promise.resolve().then(() => this.t.read()).catch(() => {
+              this._emit('note', 'Relecture de la réponse refusée par la lumière');
+              return null;
+            }), null);
+            const parsed = raw ? P.parseFrame(raw) : null;
+            if (parsed && raw.length >= 5 && parsed.checksumOk) { this._emit('rx', { bytes: raw, parsed, spontaneous: false }); res = parsed; }
           } catch (e) { /* pas de réponse */ }
         }
         return res;
@@ -4459,6 +4503,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
   const GATT_NAMES = {
     '00010203-0405-0607-0809-0a0b0c0d1911': 'service de la lumière, utilisé par Lueur',
     '00010203-0405-0607-0809-0a0b0c0d2b19': 'commandes de la lumière, utilisées par Lueur',
+    '00010203-0405-0607-0809-0a0b0c0d2b18': 'réponses de la lumière (probablement)',
     '00010203-0405-0607-0809-0a0b0c0d1910': 'service de données (modèle Telink)',
     '00010203-0405-0607-0809-0a0b0c0d1912': 'probablement la mise à jour du programme interne (modèle Telink)',
     '00010203-0405-0607-0809-0a0b0c0d2b12': 'probablement la mise à jour du programme interne (modèle Telink)',
@@ -4689,7 +4734,9 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       if (st === 'connected') {
         devMessage = '';
         toast(lastLinkState === 'reconnecting' ? 'Lumière reconnectée.' : 'Lumière connectée : ' + (link.info.name || 'prête') + '.');
-        logNote('Connectée à ' + (link.info.name || 'la lumière') + ' (écriture ' + link.info.writeMode + (link.info.notify ? ', notifications actives' : ', sans notification') + ')');
+        const heard = (link.info.channels || []).map(shortUuid);
+        const listen = !link.info.notify ? 'sans notification' : heard.length ? 'réponses écoutées sur ' + heard.join(' et ') : 'notifications actives';
+        logNote('Connectée à ' + (link.info.name || 'la lumière') + ' (écriture ' + link.info.writeMode + ', ' + listen + ')');
       } else if (st === 'reconnecting') {
         logNote('Liaison perdue, nouvelle tentative');
       } else if (st === 'idle' && lastLinkState !== 'idle') {
@@ -4710,6 +4757,7 @@ details.card > .details-body { display: grid; gap: 14px; grid-template-columns: 
       logFrame('rx', e.bytes, e.parsed, e.spontaneous);
       if (e.spontaneous && diagActive) toast('Message reçu de la lumière.');
     });
+    link.on('note', (text) => logNote(text));
     link.on('error', (e) => logNote('Échec d’envoi' + (e && (e.code || e.name) ? ' (' + (e.code || e.name) + ')' : '')));
 
     try {
